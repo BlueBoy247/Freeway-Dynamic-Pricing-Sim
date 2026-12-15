@@ -1,0 +1,140 @@
+project:
+  name: "國道都會通勤瓶頸治理與動態收費策略模擬"
+  target_corridor: "國道1號_湖口—新竹系統通勤廊道"
+
+# 研究期間（LiveEvents 歷史檔自 2025-06-01 起，start 不得早於此日）
+study_period:
+  start: "2026-09-01"
+  end: "2026-11-30"
+
+# 資料來源 URL
+sources:
+  tdcs_base: "https://tisvcloud.freeway.gov.tw/history/TDCS"
+  etag_xml: "https://tisvcloud.freeway.gov.tw/history/motc20/ETag.xml"
+  live_events_base: "https://tisvcloud.freeway.gov.tw/history/motc20/LiveEvents"
+  tdx_auth: "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
+  tdx_base: "https://tdx.transportdata.tw/api/basic"
+  # TDX 端點（相對於 tdx_base），輸出為 data/external/tdx/<name>.json
+  tdx_endpoints:
+    bus_intercity_stop_of_route: "v2/Bus/StopOfRoute/InterCity"
+    tra_station: "v3/Rail/TRA/Station"
+    thsr_station: "v2/Rail/THSR/Station"
+  cwa_base: "https://opendata.cwa.gov.tw/api/v1/rest/datastore"
+  cwa_station_datasets: { "C-B0074-001": "局屬", "C-B0074-002": "自動" }
+  codis_api: "https://codis.cwa.gov.tw/api/station"   # CODiS 網頁背後的非正式 API（逐時觀測）
+
+# 廊道附近氣象測站（依與廊道門架的距離挑選；逐時觀測由 00_fetch_data.py 自 CODiS 下載）
+# ETL 時每個門架對應到最近的測站，局屬站資料品質最佳，優先使用
+weather_stations:
+  - { id: "467571", name: "新竹", kind: "局屬", note: "竹北市，距門架約 2.2 km" }
+  - { id: "C0D660", name: "新竹市東區", kind: "自動", note: "距門架約 2.4 km" }
+  - { id: "C1D380", name: "新埔", kind: "自動", note: "距門架約 2.0 km" }
+  - { id: "C0D590", name: "新豐", kind: "自動", note: "湖口段附近，約 4.9 km" }
+  - { id: "C0C660", name: "楊梅", kind: "自動", note: "廊道北端，約 3.8 km" }
+
+# 資料擷取（模組 00）
+fetch:
+  tdcs_datasets: [M03A, M05A, M06A, M08A]
+  keep_gantry_prefixes: ["01F"]   # M03A/M05A/M08A 只保留這些前綴的門架（國1 主線）
+  live_events_step_min: 1          # 事件快照的抽樣間隔（分鐘），1 = 每分鐘全抓
+  workers: 8                       # 平行下載的執行緒數
+  timeout_sec: 120
+  retries: 4
+
+# 廊道門架（依行車方向排序）
+# 來源：motc20/ETag.xml（LinkVersion 25.12.1），section 取自 RoadSection Start→End
+# 註：門架 ID 的編碼為 路線(01) + F + 里程(百公尺, 4 碼) + 方向；北上與南下的門架位置不完全對稱
+gantries:
+  northbound:
+    - { id: "01F0979N", section: "新竹系統→新竹(科學園區)", km: 97.9 }
+    - { id: "01F0956N", section: "新竹(科學園區)→新竹(新竹、竹東)", km: 95.6 }
+    - { id: "01F0928N", section: "新竹(新竹、竹東)→竹北", km: 92.8 }
+    - { id: "01F0880N", section: "竹北→湖口", km: 88.0 }
+    - { id: "01F0750N", section: "湖口→校前路", km: 75.0 }
+  southbound:
+    - { id: "01F0750S", section: "校前路→湖口", km: 75.0 }
+    - { id: "01F0880S", section: "湖口→竹北", km: 88.0 }
+    - { id: "01F0928S", section: "竹北→新竹(新竹、竹東)", km: 92.8 }
+    - { id: "01F0950S", section: "新竹(新竹、竹東)→新竹(科學園區)", km: 95.0 }
+    - { id: "01F0980S", section: "新竹(科學園區)→新竹系統", km: 98.0 }
+
+# 瓶頸診斷範圍（模組 02 的全線熱力圖）
+diagnosis:
+  freeway_prefix: "01F"
+  slow_speed_kmh: 60
+  incident_upstream_km: 2.0
+  incident_downstream_km: 1.0
+
+time_windows:
+  morning_peak: ["06:30", "09:30"]
+  evening_peak: ["16:30", "19:30"]
+  shoulder_minutes: 60   # 尖峰前後各 60 分鐘視為肩峰（時間轉移的去處）
+
+# 連續假期措施：依遠通電收「歷次連續假期收費計畫」公告人工填入
+# 範例格式：
+#  - { start: "YYYY-MM-DD", end: "YYYY-MM-DD", name: "中秋節", suspend_free_km: true,
+#      hov_control: [{ date: "YYYY-MM-DD", from: "07:00", to: "12:00" }] }
+holidays: []
+
+# 現行國道費率（元/公里）；車種代碼對應：31、32→small，41、42→large，5→trailer
+pricing_baseline:
+  free_km: 20.0                       # 每車每日；M06A 以單趟近似（限制 L1）
+  long_distance_threshold_km: 200.0
+  rates:
+    small:   { standard: 1.20, long: 0.90 }
+    large:   { standard: 1.50, long: 1.12 }
+    trailer: { standard: 1.80, long: 1.35 }
+  vehicle_class_map: { "31": small, "32": small, "41": large, "42": large, "5": trailer }
+  pcu: { "31": 1.0, "32": 1.0, "41": 2.0, "42": 2.0, "5": 3.0 }   # 小客車當量，可依文獻調整
+
+# 一般化成本參數（暫定值，報告中須註明出處，儀表板會提供敏感度分析）
+generalized_cost:
+  value_of_time_ntd_per_hr: { small: 200, large: 300, trailer: 350 }   # TODO: 以運研所時間價值研究校正
+  fuel_cost_ntd_per_km:     { small: 2.5, large: 6.0, trailer: 8.0 }   # TODO: 依油價與平均油耗校正
+
+# 價格反應：一般化成本彈性（暫定值，source 可設為 did，改用模組 05 的估計值）
+elasticity:
+  source: literature
+  by_segment:
+    short_commute_no_transit: -0.30
+    short_commute_with_transit: -0.60
+    medium_commute: -0.40
+    long_distance: -0.30
+    freight: -0.15
+  transit_access_threshold: 0.5   # A_od ≥ 此值，視為「有替代運具」
+  # 尖峰減少旅次的去向（三者合計 = 1）
+  response_split:
+    shift_to_shoulder: 0.5
+    mode_or_route_switch: 0.3
+    cancel: 0.2
+
+# 替代運具可及性（模組 06）
+accessibility:
+  buffer_km: 3.0
+  w_bus: 1.0
+  w_rail: 3.0
+  lambda: 0.5
+
+# 減碳（模組 07）：依速度分級的排放係數 (g CO2 / veh-km)
+emissions:
+  source: "TODO: 採用環境部 TEDS 線源排放係數或 COPERT 曲線，於此註明版本"
+  speed_bins_kmh: [20, 40, 60, 80, 100, 120]
+  ef_g_per_km:
+    small:   [260, 200, 170, 160, 165, 180]   # 暫定佔位值，須替換為正式係數
+    large:   [1100, 850, 720, 680, 700, 750]
+    trailer: [1500, 1150, 980, 920, 950, 1000]
+
+# 分群（模組 03）
+clustering:
+  k_range: [3, 8]
+  silhouette_sample: 20000
+  od_min_trips: 300   # OD 對在研究期間平日的最少旅次數，才納入時間樣態分群
+  random_state: 42
+
+# 預測（模組 04）
+forecast:
+  horizons_min: [15, 30]
+  lags: [1, 2, 3, 6, 12, 288, 2016]
+  rolling_windows: [3, 6, 12]
+  split: { train: 0.70, valid: 0.15, test: 0.15 }
+  mape_min_volume: 20

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# 大型資料集與模型產物（避免誤傳至 GitHub）
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*.parquet
+data/processed/*.duckdb
+models/*.pkl
+models/*.txt
+
+# IDE & OS
+.DS_Store
+.vscode/
+.idea/
+# 外部下載資料（可由 00_fetch_data.py 重新取得）
+data/external/*
+!data/external/.gitkeep
+data/processed/*.json
+reports/figures/*.html
+.pytest_cache/

@@ -1,0 +1,37 @@
+# AI 開發與資料探勘規範 (Freeway-Dynamic-Pricing-Sim)
+
+## 1. 專案目標與雙重視角
+本專案結合「交通資料探勘工程」與「公共政策分配正義評估」，針對國道都會通勤瓶頸（預設國道 1 號湖口—新竹系統段）分析現行「每日 20km 免費」政策的效果，並建置互動式動態定價模擬器。完整規格見 `spec.md`，所有參數集中在 `config/corridor_config.yaml`。
+
+## 2. 嚴格工程規範（避免記憶體爆掉、節省 Token）
+- **禁止直接用 Pandas 讀取大型原始檔**：處理 TDCS 的 `M06A`、`M03A`、`M05A` 時，一律使用 **DuckDB** 執行 SQL 查詢、欄位投影（Column Pruning）與區段過濾，並輸出為 `.parquet`。
+- **M06A 串流處理**：下載後立即過濾出廊道旅次，再刪除原始壓縮檔（全國每日約 140 MB）。
+- **禁止把原始資料樣本讀進對話**：不要用 `cat` 或 `head` 傾印大量原始 CSV 內容；需要確認 Schema 時，只透過 DuckDB 執行 `DESCRIBE SELECT * FROM ... LIMIT 1`。
+- **模組化開發**：嚴格遵守以下單向資料流：
+  `00_fetch_data` → `01_etl_duckdb` → {`02_bottleneck_diagnosis`, `03_od_clustering`, `04_flow_forecast`, `05_elasticity_did`, `06_accessibility`} → `07_pricing_sim` → `app.py`
+  修改單一模組時，不可更動其他模組的輸入／輸出 Schema（Schema 定義見 `spec.md`）。
+- **參數不寫死**：門架、日期、費率、彈性等參數一律從 config 讀取。
+- **程式碼風格**：Python 3.10+、Type Hints、繁體中文註解、清楚的 Docstring。視覺化圖表（Plotly / Streamlit）的介面文字一律使用繁體中文。
+- **時間序列建模**：依時間切分資料，禁止打亂順序；特徵只能使用預測時點之前的資訊。
+
+## 3. TDCS 資料集標準 Schema 備忘
+- **M03A（5 分鐘車流量）**：無標頭 CSV，欄位依序為 `TimeStamp, GantryID, Direction, VehicleType, Volume`
+- **M05A（5 分鐘中位數車速）**：無標頭 CSV，欄位依序為 `TimeInterval, GantryFrom, GantryTo, VehicleType, SpaceMeanSpeed, Volume`
+- **M06A（單車旅次軌跡）**：無標頭 CSV，欄位依序為 `VehicleType, DetectionTime_O, GantryID_O, DetectionTime_D, GantryID_D, TripLength, TripEnd, TripInformation`
+- **M08A（5 分鐘 OD 旅次量）**：無標頭 CSV，欄位依序為 `TimeInterval, GantryFrom, GantryTo, VehicleType, TrafficVolume`
+- **車種代碼（VehicleType）**：`31` 小客車、`32` 小貨車、`41` 大客車、`42` 大貨車、`5` 聯結車
+- **門架 ID**：`01F0956N` = 國道 1 號、95.6K、北上。門架主檔以 `motc20/ETag.xml` 為準。
+- **TDCS 檔案格式**：較舊的日期為每日一個 `tar.gz`，最近的日期為每日一個資料夾（內含逐時檔），兩種都要支援。
+- **時間格式不一致**：M05A 用 `2026/12/14 08:00`（斜線），M03A／M08A 用 `2026-11-10 18:50`。
+- **M06A 依出發時間歸檔**：某日檔案收錄當天出發的旅次（`DetectionTime_D` 可能跨到隔日），跨日不重複。
+
+## 4. 模組 00 的輸出（`src/00_fetch_data.py`，已完成）
+- `data/raw/tdcs/{M03A,M05A,M08A}/YYYYMMDD.parquet`：保留原始欄位名，時間已轉 TIMESTAMP，只保留國 1 主線（`01F`）門架
+- `data/raw/m06a_corridor/YYYYMMDD.parquet`：經過廊道門架的旅次，原始欄位名
+- `data/raw/events/YYYYMMDD.parquet`：依 `event_id` 合併的事件表，含 `first_seen`、`last_seen`、`n_snapshots`（跨日事件在 ETL 時再依 `event_id` 合併）
+- `data/external/gantries.parquet`：門架主檔（`gantry_id, direction, km, lon, lat, section_start, section_end`）
+- `data/external/tdx/{bus_intercity_stop_of_route,tra_station,thsr_station}.json`：TDX 原始 JSON（客運為子路線清單，`Stops[].StopPosition` 有座標；臺鐵 v3 的車站在 `Stations` 鍵底下）
+- `data/external/cwa_stations.parquet`：CWA 測站清單（`station_id, station_name, kind, lon, lat`）；廊道建議測站見 config `weather_stations`
+- `data/raw/weather/<站號>_<起>_<迄>.parquet`：CODiS 逐時觀測（`station_id, obs_hour_end, precip_mm, precip_trace, precip_raw, temperature_c, relative_humidity, wind_speed_ms, visibility_km`）。`obs_hour_end` 為該小時的結束時刻（例如 01:00 代表 00:00–01:00）；`precip_mm` 中雨跡記為 0，負值代碼記為缺值
+- `data/raw/manifest.json`：每個資料集每一天的下載狀態；`data/raw/fetch.log`：執行紀錄
+- 實測（2026-11-10）：M06A 每日約 20–70 秒、廊道旅次約 28 萬筆；事件每日約 10 秒
