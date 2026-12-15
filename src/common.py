@@ -51,3 +51,31 @@ def setup_logging(name: str, log_file: Path | None = None) -> logging.Logger:
         force=True,
     )
     return logging.getLogger(name)
+
+
+def segment_sql(cfg: dict[str, Any], length: str = "trip_length", vtype: str = "vehicle_type") -> str:
+    """規則分群的 SQL 運算式：重型貨運優先，其餘依旅次長度分短程／中程／長途。"""
+    s = cfg["segments"]
+    freight = ", ".join(str(v) for v in s["freight_vehicle_types"])
+    return (f"CASE WHEN {vtype} IN ({freight}) THEN 'freight' "
+            f"WHEN {length} < {s['short_km']} THEN 'short' "
+            f"WHEN {length} <= {s['medium_km']} THEN 'medium' ELSE 'long' END")
+
+
+def sql_path(path: Path) -> str:
+    """轉成可放進 SQL 字串常值的路徑。"""
+    return path.as_posix().replace("'", "''")
+
+
+def import_module_file(filename: str, name: str | None = None) -> Any:
+    """匯入檔名以數字開頭的模組（例如 07_pricing_sim.py），供 app.py 與測試使用。"""
+    import importlib.util
+
+    name = name or "m_" + Path(filename).stem
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "src" / filename)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module

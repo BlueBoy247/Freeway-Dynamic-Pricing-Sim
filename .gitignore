@@ -23,3 +23,5 @@ data/external/*
 data/processed/*.json
 reports/figures/*.html
 .pytest_cache/
+data/processed/*.log
+data/processed/*.out

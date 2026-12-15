@@ -58,6 +58,20 @@ gantries:
     - { id: "01F0950S", section: "新竹(新竹、竹東)→新竹(科學園區)", km: 95.0 }
     - { id: "01F0980S", section: "新竹(科學園區)→新竹系統", km: 98.0 }
 
+# 資料清洗與特徵工程（模組 01）
+etl:
+  # 事件類型代碼（LiveEvents EventType）：1 交通事故、2 施工、3 壅塞、4 特殊管制、5 天候、8 其他異常告警
+  # 壅塞（3）是被解釋的結果本身，不可當作事故特徵
+  incident_event_types: ["1", "8"]
+  roadwork_event_types: ["2"]
+  event_road_names: { "01F": "國道一號" }        # 門架前綴 → 事件 Road 欄位名稱
+  event_direction_names: { N: "北向", S: "南向" }
+  rain_threshold_mm: 0.5                        # 逐時雨量 ≥ 此值記為 is_rain
+  weather_max_distance_km: 15.0                 # 門架與最近測站超過此距離則不配對雨量（缺值）
+  speed_vehicle_type: 31                        # 中位數車速優先採用的車種；無資料時改用各車種流量加權
+  road_short_names: { "000010": "國1", "00001A": "國1汐五高架", "00001B": "國1五楊高架",
+                      "000030": "國3", "000031": "國3甲", "000050": "國5" }
+
 # 瓶頸診斷範圍（模組 02 的全線熱力圖）
 diagnosis:
   freeway_prefix: "01F"
@@ -74,7 +88,22 @@ time_windows:
 # 範例格式：
 #  - { start: "YYYY-MM-DD", end: "YYYY-MM-DD", name: "中秋節", suspend_free_km: true,
 #      hov_control: [{ date: "YYYY-MM-DD", from: "07:00", to: "12:00" }] }
-holidays: []
+# 研究期間內三個連假皆為「單一費率、優惠里程：無、每日 0–5 時暫停收費」，公告未提及高乘載管制
+# 來源：遠通電收公告 p=1759（中秋及教師節）、p=1761（國慶）、p=1763（光復節）
+#   https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=<編號>
+# night_free: 每日此時段國道全線暫停收費
+# rate_override: 連假期間的單一費率（元/公里，無 20km 優惠、無長途折扣）
+holidays:
+  - { start: "2026-09-25", end: "2026-09-28", name: "中秋節及教師節", suspend_free_km: true,
+      night_free: ["00:00", "05:00"], hov_control: [], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1759" }
+  - { start: "2026-10-09", end: "2026-10-11", name: "國慶日", suspend_free_km: true,
+      night_free: ["00:00", "05:00"], hov_control: [], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1761" }
+  - { start: "2026-10-24", end: "2026-10-26", name: "光復節", suspend_free_km: true,
+      night_free: ["00:00", "05:00"], hov_control: [], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1763" }
+holiday_rate_override:
+  small: 0.90
+  large: 1.12
+  trailer: 1.35
 
 # 現行國道費率（元/公里）；車種代碼對應：31、32→small，41、42→large，5→trailer
 pricing_baseline:
@@ -124,11 +153,34 @@ emissions:
     large:   [1100, 850, 720, 680, 700, 750]
     trailer: [1500, 1150, 980, 920, 950, 1000]
 
+# 規則分群（模組 02 的車流組成、模組 03a）：重型貨運優先，其餘依旅次長度
+segments:
+  short_km: 20
+  medium_km: 50
+  freight_vehicle_types: [42, 5]
+
+# 速度–流量模型（模組 02）
+speed_flow:
+  agg_minutes: 15              # 以 15 分鐘彙總後擬合，降低 5 分鐘資料的雜訊
+  capacity_quantile: 0.95      # c = 觀測流量（PCU/小時）的分位數
+  free_flow_max_vc: 0.4        # 自由流車速：平日離峰且 v/c 低於此值時段的車速中位數
+  exclude_before_hour: 6       # 排除夜間（施工封閉多、低流量低車速，非容量造成）
+  exclude_events: true         # 排除有事故或施工的時段
+  bin_width_vc: 0.05           # 依 v/c 分組，以組內 t/t0 中位數擬合（描述「典型」關係）
+  min_bin_n: 10
+
 # 分群（模組 03）
 clustering:
   k_range: [3, 8]
   silhouette_sample: 20000
+  fit_sample: 200000           # K-Prototypes 擬合的抽樣筆數（全部旅次再指派到最近原型）
+  n_init: 5
+  silhouette_tol: 0.01         # Silhouette 與最高值相差在此範圍內的 k 視為相同，再依成本肘部選擇
+  k_override: null             # 若要人工指定 k（例如為了可解釋性），填入整數
+  bottleneck_min_slow_share: 0.1   # 廊道門架平日尖峰壅塞占比 ≥ 此值才算「瓶頸」（尖峰瓶頸車公里）
   od_min_trips: 300   # OD 對在研究期間平日的最少旅次數，才納入時間樣態分群
+  peak_index: 1.25    # OD 時間樣態命名：尖峰時段占比 ÷ 全體平均 ≥ 此值為單峰型
+  bimodal_index: 1.15 # 早、晚尖峰指數皆 ≥ 此值為早晚雙峰（通勤型）
   random_state: 42
 
 # 預測（模組 04）
