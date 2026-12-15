@@ -32,6 +32,6 @@
 - `data/external/gantries.parquet`：門架主檔（`gantry_id, direction, km, lon, lat, section_start, section_end`）
 - `data/external/tdx/{bus_intercity_stop_of_route,tra_station,thsr_station}.json`：TDX 原始 JSON（客運為子路線清單，`Stops[].StopPosition` 有座標；臺鐵 v3 的車站在 `Stations` 鍵底下）
 - `data/external/cwa_stations.parquet`：CWA 測站清單（`station_id, station_name, kind, lon, lat`）；廊道建議測站見 config `weather_stations`
-- `data/raw/weather/*.csv`：CODiS 逐時觀測，**需手動下載**（無 API）
+- `data/raw/weather/<站號>_<起>_<迄>.parquet`：CODiS 逐時觀測（`station_id, obs_hour_end, precip_mm, precip_trace, precip_raw, temperature_c, relative_humidity, wind_speed_ms, visibility_km`）。`obs_hour_end` 為該小時的結束時刻（例如 01:00 代表 00:00–01:00）；`precip_mm` 中雨跡記為 0，負值代碼記為缺值
 - `data/raw/manifest.json`：每個資料集每一天的下載狀態；`data/raw/fetch.log`：執行紀錄
 - 實測（2026-11-10）：M06A 每日約 20–70 秒、廊道旅次約 28 萬筆；事件每日約 10 秒

@@ -21,8 +21,9 @@ sources:
     thsr_station: "v2/Rail/THSR/Station"
   cwa_base: "https://opendata.cwa.gov.tw/api/v1/rest/datastore"
   cwa_station_datasets: { "C-B0074-001": "局屬", "C-B0074-002": "自動" }
+  codis_api: "https://codis.cwa.gov.tw/api/station"   # CODiS 網頁背後的非正式 API（逐時觀測）
 
-# 廊道附近氣象測站（依與廊道門架的距離挑選；逐時觀測需從 CODiS 手動下載）
+# 廊道附近氣象測站（依與廊道門架的距離挑選；逐時觀測由 00_fetch_data.py 自 CODiS 下載）
 # ETL 時每個門架對應到最近的測站，局屬站資料品質最佳，優先使用
 weather_stations:
   - { id: "467571", name: "新竹", kind: "局屬", note: "竹北市，距門架約 2.2 km" }

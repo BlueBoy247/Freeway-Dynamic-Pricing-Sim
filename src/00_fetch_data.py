@@ -7,7 +7,8 @@
 - TDCS M06A → data/raw/m06a_corridor/YYYYMMDD.parquet（只保留經過廊道門架的旅次，原始壓縮檔處理後刪除）
 - 一分鐘事件快照（motc20/LiveEvents）→ data/raw/events/YYYYMMDD.parquet（依 EventID 去重）
 - TDX 公路客運與鐵路車站 → data/external/tdx/<name>.json（需在 .env 設定 TDX 金鑰）
-- 氣象：CODiS 沒有正式 API，此處只檢查 data/raw/weather/ 是否已有手動下載的 CSV
+- CWA 測站清單 → data/external/cwa_stations.parquet（需在 .env 設定 CWA 金鑰）
+- 氣象逐時觀測（CODiS 網頁背後的 API，按月請求）→ data/raw/weather/<站號>_<起>_<迄>.parquet
 
 TDCS 有兩種檔案格式：較舊的日期為每日一個 tar.gz，最近的日期則是每日一個資料夾、內含逐時（或每 5 分鐘）的 CSV。
 本程式會先試 tar.gz，若不存在再改抓資料夾內的個別檔案。
@@ -71,6 +72,7 @@ TDCS_COLUMNS: dict[str, dict[str, str]] = {
 }
 # 每日預期的檔案數（M06A 逐時；其餘每 5 分鐘）
 EXPECTED_FILES: dict[str, int] = {"M03A": 288, "M05A": 288, "M06A": 24, "M08A": 288}
+PRECIP_TRACE = -9.8  # CWA 雨量欄位的「雨跡」代碼
 
 
 # ---------------------------------------------------------------------------
@@ -483,7 +485,7 @@ def fetch_tdx(cfg: dict[str, Any], dl: Downloader) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 氣象：測站清單（CWA API）與逐時觀測（CODiS 需手動下載）
+# 氣象：測站清單（CWA API）與逐時觀測（CODiS API）
 # ---------------------------------------------------------------------------
 def fetch_cwa_stations(cfg: dict[str, Any], dl: Downloader) -> None:
     """以 CWA 開放資料 API 下載測站基本資料（局屬站 + 自動站），輸出 cwa_stations.parquet。"""
@@ -516,19 +518,85 @@ def fetch_cwa_stations(cfg: dict[str, Any], dl: Downloader) -> None:
         log.info("CWA 測站清單：%d 站", len(rows))
 
 
-def check_weather(cfg: dict[str, Any]) -> None:
-    """檢查是否已手動放入 CODiS 的逐時觀測 CSV。"""
-    weather_dir = DATA_RAW / "weather"
-    weather_dir.mkdir(parents=True, exist_ok=True)
-    files = list(weather_dir.glob("*.csv"))
-    if files:
-        log.info("氣象資料：data/raw/weather/ 已有 %d 個 CSV", len(files))
-    else:
-        stations = "、".join(f"{s['name']}({s['id']})" for s in cfg["weather_stations"])
-        log.warning(
-            "data/raw/weather/ 尚無氣象資料。請至 CODiS（https://codis.cwa.gov.tw/StationData）"
-            "下載下列測站研究期間的逐時觀測 CSV 放入該資料夾：%s", stations
-        )
+def codis_station_type(station_id: str) -> str:
+    """CODiS API 的測站類型參數：局屬站 46xxxx → cwb；自動站 C0xxxx / C1xxxx → auto_C0 / auto_C1。"""
+    if station_id.startswith("46"):
+        return "cwb"
+    return f"auto_{station_id[:2]}"
+
+
+def _obs_value(rec: dict[str, Any], field: str, sub: str) -> float | None:
+    """取出 CODiS 觀測值；負值為 CWA 的特殊代碼（如微量、儀器故障），一律視為缺值。"""
+    value = (rec.get(field) or {}).get(sub)
+    return float(value) if isinstance(value, (int, float)) and value >= 0 else None
+
+
+def fetch_weather(cfg: dict[str, Any], days: list[dt.date], dl: Downloader, manifest: Manifest,
+                  force: bool) -> None:
+    """從 CODiS 網頁背後的 API 下載測站逐時觀測（按月請求），每站輸出一個 parquet。
+
+    註：此 API 是 CODiS 網頁使用的非正式介面，若日後改版失效，可改至
+    https://codis.cwa.gov.tw/StationData 手動下載 CSV。
+    """
+    out_dir = DATA_RAW / "weather"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    start, end = days[0], days[-1]
+    months: list[tuple[dt.date, dt.date]] = []
+    cursor = start
+    while cursor <= end:
+        next_month = (cursor.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+        months.append((cursor, min(end, next_month - dt.timedelta(days=1))))
+        cursor = next_month
+
+    for st in cfg["weather_stations"]:
+        sid = st["id"]
+        out = out_dir / f"{sid}_{start:%Y%m%d}_{end:%Y%m%d}.parquet"
+        key = f"weather/{sid}/{start:%Y%m%d}-{end:%Y%m%d}"
+        if out.exists() and not force:
+            log.info("%s 已存在，略過", key)
+            continue
+        rows: list[dict[str, Any]] = []
+        try:
+            for m_start, m_end in months:
+                resp = dl.session.post(cfg["sources"]["codis_api"], timeout=dl.timeout, data={
+                    "date": f"{m_start}T00:00:00.000+08:00", "type": "report_date",
+                    "stn_ID": sid, "stn_type": codis_station_type(sid), "more": "",
+                    "start": f"{m_start}T00:00:00", "end": f"{m_end}T23:59:59", "item": "",
+                })
+                resp.raise_for_status()
+                for block in resp.json().get("data") or []:
+                    for rec in block.get("dts", []):
+                        # 每筆代表「該時刻之前一小時」；24 時以 23:59 表示，轉為隔日 00:00
+                        t = dt.datetime.fromisoformat(rec["DataTime"])
+                        if t.minute == 59:
+                            t += dt.timedelta(minutes=1)
+                        precip_raw = (rec.get("Precipitation") or {}).get("Accumulation")
+                        rows.append({
+                            "station_id": sid,
+                            "obs_hour_end": t,
+                            # CWA 慣例：-9.8 為雨跡（< 0.1 mm）→ 視為 0 並標記；-999.x 等為缺值
+                            "precip_mm": 0.0 if precip_raw == PRECIP_TRACE
+                            else _obs_value(rec, "Precipitation", "Accumulation"),
+                            "precip_trace": precip_raw == PRECIP_TRACE,
+                            "precip_raw": precip_raw,
+                            "temperature_c": _obs_value(rec, "AirTemperature", "Instantaneous"),
+                            "relative_humidity": _obs_value(rec, "RelativeHumidity", "Instantaneous"),
+                            "wind_speed_ms": _obs_value(rec, "WindSpeed", "Mean"),
+                            "visibility_km": _obs_value(rec, "Visibility", "Instantaneous"),
+                        })
+                time.sleep(1)  # 對非正式 API 保持禮貌的請求間隔
+        except Exception as exc:
+            log.exception("%s 失敗", key)
+            manifest.update(key, status="error", error=str(exc))
+            continue
+        expected = len(days) * 24
+        if not rows:
+            log.warning("%s 沒有資料", key)
+            manifest.update(key, status="missing")
+            continue
+        pq.write_table(pa.Table.from_pylist(rows), out, compression="zstd")
+        manifest.update(key, status="ok", rows=len(rows), expected_rows=expected)
+        log.info("%s(%s) 完成：%d / %d 小時", st["name"], sid, len(rows), expected)
 
 
 # ---------------------------------------------------------------------------
@@ -583,7 +651,7 @@ def main() -> None:
         except Exception:
             log.exception("CWA 測站清單下載失敗")
     if "weather" in args.only:
-        check_weather(cfg)
+        fetch_weather(cfg, days, dl, manifest, args.force)
 
     shutil.rmtree(TMP_DIR, ignore_errors=True)
     failed = [k for k, v in manifest.data.items() if v.get("status") != "ok"]

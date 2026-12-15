@@ -51,7 +51,8 @@
 | M06A | 同上 | 下載後立即用 DuckDB 過濾出 `TripInformation` 含任一廊道門架的旅次，存為 `data/raw/m06a_corridor/YYYYMMDD.parquet`，**刪除原始壓縮檔** |
 | 門架主檔 | `history/motc20/ETag.xml` | 解析為 `data/external/gantries.parquet`（GantryID、方向、里程、經緯度、路段起訖交流道） |
 | 事件 | `history/motc20/LiveEvents/YYYYMMDD/LiveEventList_HHMM.xml.gz`（每分鐘快照） | 依事件 ID 去重，整理為事件表（類型、開始／結束時間、路段、里程） |
-| 氣象 | 中央氣象署 CODiS 測站逐時觀測 | CODiS 沒有正式 API，改為手動下載 CSV（或使用中興大學下載器），放到 `data/raw/weather/` |
+| 氣象測站清單 | CWA 開放資料 `C-B0074-001`／`002`（需 CWA 金鑰） | 存為 `data/external/cwa_stations.parquet`，據以挑選廊道附近測站（config `weather_stations`） |
+| 氣象逐時觀測 | CODiS 網頁背後的非正式 API（`codis.cwa.gov.tw/api/station`） | 按月請求，每站輸出 `data/raw/weather/<站號>_<起>_<迄>.parquet`；雨跡（-9.8）記為 0 並標記，-999.x 視為缺值。若 API 失效，改由 CODiS 網頁手動下載 |
 | 公路客運 | TDX `v2/Bus/StopOfRoute/InterCity` | 需要 TDX 金鑰，存到 `data/external/` |
 | 鐵路車站 | TDX 臺鐵、高鐵車站 API | 同上 |
 | 連假費率措施 | 遠通電收「歷次連續假期收費計畫」公告 | 人工整理至 config `holidays`（日期、是否暫停 20km 優惠、是否有高乘載管制） |
