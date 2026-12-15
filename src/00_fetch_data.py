@@ -213,7 +213,7 @@ def safe_extract_csvs(tar_path: Path, dest: Path) -> list[Path]:
     with tarfile.open(tar_path, "r:gz") as tar:
         for member in tar:
             name = Path(member.name).name
-            if not member.isfile() or not (name.endswith(".csv") or name.endswith(".csv.gz")):
+            if not member.isfile() or not name.endswith((".csv", ".csv.gz")):
                 continue
             src = tar.extractfile(member)
             if src is None:
@@ -483,9 +483,40 @@ def fetch_tdx(cfg: dict[str, Any], dl: Downloader) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 氣象（CODiS 需手動下載）
+# 氣象：測站清單（CWA API）與逐時觀測（CODiS 需手動下載）
 # ---------------------------------------------------------------------------
-def check_weather() -> None:
+def fetch_cwa_stations(cfg: dict[str, Any], dl: Downloader) -> None:
+    """以 CWA 開放資料 API 下載測站基本資料（局屬站 + 自動站），輸出 cwa_stations.parquet。"""
+    load_dotenv(ROOT / ".env")
+    key = os.getenv("CWA_API_KEY")
+    if not key or key.startswith("your_"):
+        log.warning("未設定 CWA_API_KEY（.env），略過測站清單下載")
+        return
+
+    rows: list[dict[str, Any]] = []
+    for dataset, kind in cfg["sources"]["cwa_station_datasets"].items():
+        resp = dl.get(f"{cfg['sources']['cwa_base']}/{dataset}",
+                      params={"Authorization": key, "format": "JSON"})
+        if resp is None:
+            log.warning("CWA 資料集 %s 不存在", dataset)
+            continue
+        records = resp.json()["records"]
+        for s in records.get("data", records)["stationStatus"]["station"]:
+            if s.get("status") not in (None, "現存測站"):
+                continue
+            try:
+                lat, lon = float(s["StationLatitude"]), float(s["StationLongitude"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            rows.append({"station_id": s["StationID"], "station_name": s["StationName"],
+                         "kind": kind, "county": s.get("CountyName"), "lon": lon, "lat": lat,
+                         "location": s.get("Location")})
+    if rows:
+        pq.write_table(pa.Table.from_pylist(rows), DATA_EXTERNAL / "cwa_stations.parquet")
+        log.info("CWA 測站清單：%d 站", len(rows))
+
+
+def check_weather(cfg: dict[str, Any]) -> None:
     """檢查是否已手動放入 CODiS 的逐時觀測 CSV。"""
     weather_dir = DATA_RAW / "weather"
     weather_dir.mkdir(parents=True, exist_ok=True)
@@ -493,9 +524,10 @@ def check_weather() -> None:
     if files:
         log.info("氣象資料：data/raw/weather/ 已有 %d 個 CSV", len(files))
     else:
+        stations = "、".join(f"{s['name']}({s['id']})" for s in cfg["weather_stations"])
         log.warning(
             "data/raw/weather/ 尚無氣象資料。請至 CODiS（https://codis.cwa.gov.tw/StationData）"
-            "下載廊道附近測站（新竹、竹北、湖口一帶）研究期間的逐時觀測 CSV 放入該資料夾。"
+            "下載下列測站研究期間的逐時觀測 CSV 放入該資料夾：%s", stations
         )
 
 
@@ -509,8 +541,8 @@ def parse_args(cfg: dict[str, Any]) -> argparse.Namespace:
                    default=dt.date.fromisoformat(cfg["study_period"]["start"]))
     p.add_argument("--end", type=dt.date.fromisoformat,
                    default=dt.date.fromisoformat(cfg["study_period"]["end"]))
-    p.add_argument("--only", nargs="+", choices=["etag", "tdcs", "events", "tdx", "weather"],
-                   default=["etag", "tdcs", "events", "tdx", "weather"], help="只執行指定項目")
+    items = ["etag", "tdcs", "events", "tdx", "cwa", "weather"]
+    p.add_argument("--only", nargs="+", choices=items, default=items, help="只執行指定項目")
     p.add_argument("--datasets", nargs="+", choices=list(TDCS_COLUMNS),
                    default=cfg["fetch"]["tdcs_datasets"], help="TDCS 資料集")
     p.add_argument("--force", action="store_true", help="已存在的輸出也重新下載")
@@ -545,8 +577,13 @@ def main() -> None:
             fetch_tdx(cfg, dl)
         except Exception:
             log.exception("TDX 下載失敗")
+    if "cwa" in args.only:
+        try:
+            fetch_cwa_stations(cfg, dl)
+        except Exception:
+            log.exception("CWA 測站清單下載失敗")
     if "weather" in args.only:
-        check_weather()
+        check_weather(cfg)
 
     shutil.rmtree(TMP_DIR, ignore_errors=True)
     failed = [k for k, v in manifest.data.items() if v.get("status") != "ok"]

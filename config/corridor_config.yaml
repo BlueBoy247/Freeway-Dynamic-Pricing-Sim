@@ -19,6 +19,17 @@ sources:
     bus_intercity_stop_of_route: "v2/Bus/StopOfRoute/InterCity"
     tra_station: "v3/Rail/TRA/Station"
     thsr_station: "v2/Rail/THSR/Station"
+  cwa_base: "https://opendata.cwa.gov.tw/api/v1/rest/datastore"
+  cwa_station_datasets: { "C-B0074-001": "局屬", "C-B0074-002": "自動" }
+
+# 廊道附近氣象測站（依與廊道門架的距離挑選；逐時觀測需從 CODiS 手動下載）
+# ETL 時每個門架對應到最近的測站，局屬站資料品質最佳，優先使用
+weather_stations:
+  - { id: "467571", name: "新竹", kind: "局屬", note: "竹北市，距門架約 2.2 km" }
+  - { id: "C0D660", name: "新竹市東區", kind: "自動", note: "距門架約 2.4 km" }
+  - { id: "C1D380", name: "新埔", kind: "自動", note: "距門架約 2.0 km" }
+  - { id: "C0D590", name: "新豐", kind: "自動", note: "湖口段附近，約 4.9 km" }
+  - { id: "C0C660", name: "楊梅", kind: "自動", note: "廊道北端，約 3.8 km" }
 
 # 資料擷取（模組 00）
 fetch:
