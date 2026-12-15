@@ -11,12 +11,15 @@
 - bottleneck_ts.parquet：國 1 主線各門架的 5 分鐘時空表（流量、PCU、車速、降雨、事故、時段）
 - events.parquet：跨日合併後的事件表
 - data_quality.json：M06A 與 M03A 的門架通過量一致率、缺漏值報表
+- did_od_bins.parquet（--did-extension）：模組 05 用的「OD × 日 × 15 分鐘 × 車種」旅次量，
+  涵蓋研究期間與 config did.extension 的擴充日期（只需出入口交流道，不展開門架軌跡）
 
 時間戳一律為臺灣當地時間（不含時區）。
 
 用法：
     python src/01_etl_duckdb.py
     python src/01_etl_duckdb.py --start 2026-09-01 --end 2026-09-07   # 只處理部分日期（測試用）
+    python src/01_etl_duckdb.py --did-extension                       # 只建 did_od_bins（模組 05 用）
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from common import (
     DATA_PROCESSED,
     DATA_RAW,
     date_range,
+    did_extension_days,
     load_config,
     setup_logging,
 )
@@ -553,6 +557,50 @@ def build_data_quality(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], days
 
 
 # ---------------------------------------------------------------------------
+# 模組 05 擴充樣本：OD × 日 × 15 分鐘
+# ---------------------------------------------------------------------------
+def build_did_bins(con: duckdb.DuckDBPyConnection, days: list[dt.date]) -> None:
+    """彙總 M06A 廊道旅次為「出入口交流道 × 出發日 × 15 分鐘 × 車種」的旅次量。
+
+    出入口交流道的推導與 corridor_trips 相同（第一個門架的路段起點、最後一個門架的路段終點），
+    因此研究期間內兩者的 OD 定義一致。出發時間 t_origin 為進入國道後第一個門架的偵測時間。
+    """
+    tmp = DATA_PROCESSED / "_tmp_did"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    n_days = 0
+    for day in days:
+        src = DATA_RAW / "m06a_corridor" / f"{day:%Y%m%d}.parquet"
+        if not src.exists():
+            log.warning("M06A %s 不存在，略過", day)
+            continue
+        con.execute(f"""
+            COPY (
+                SELECT io.ic_id AS entry_ic, id.ic_id AS exit_ic,
+                       CAST(r.DetectionTime_O AS DATE) AS date,
+                       (hour(r.DetectionTime_O) * 4 + minute(r.DetectionTime_O) // 15)::SMALLINT AS bin15,
+                       r.VehicleType::SMALLINT AS vehicle_type,
+                       count(*)::INTEGER AS trips,
+                       sum(r.TripLength) AS sum_length,
+                       sum(epoch(r.DetectionTime_D - r.DetectionTime_O)) AS sum_duration_sec
+                FROM read_parquet('{sql_path(src)}') r
+                JOIN gantries go ON go.gantry_id = r.GantryID_O
+                JOIN gantries gd ON gd.gantry_id = r.GantryID_D
+                JOIN interchanges io ON io.road_id = go.road_id AND io.ic_name = go.section_start
+                JOIN interchanges id ON id.road_id = gd.road_id AND id.ic_name = gd.section_end
+                GROUP BY ALL
+            ) TO '{sql_path(tmp / f"{day:%Y%m%d}.parquet")}' (FORMAT parquet)
+        """)
+        n_days += 1
+    con.execute(f"COPY (SELECT * FROM read_parquet('{sql_path(tmp)}/*.parquet') ORDER BY date, entry_ic, exit_ic, bin15) "
+                f"TO '{sql_path(DATA_PROCESSED / 'did_od_bins.parquet')}' (FORMAT parquet, COMPRESSION zstd)")
+    shutil.rmtree(tmp, ignore_errors=True)
+    n = con.execute(f"SELECT count(*), sum(trips) FROM read_parquet('{sql_path(DATA_PROCESSED / 'did_od_bins.parquet')}')"
+                    ).fetchall()[0]
+    log.info("did_od_bins：%d 天、%d 列、%d 趟", n_days, n[0], n[1])
+
+
+# ---------------------------------------------------------------------------
 # 主程式
 # ---------------------------------------------------------------------------
 def main() -> None:
@@ -563,6 +611,8 @@ def main() -> None:
     p.add_argument("--end", type=dt.date.fromisoformat,
                    default=dt.date.fromisoformat(cfg["study_period"]["end"]))
     p.add_argument("--skip-trips", action="store_true", help="不重新解析 M06A（沿用既有 corridor_trips）")
+    p.add_argument("--did-extension", action="store_true",
+                   help="只建 did_od_bins（研究期間 + config did.extension 的擴充日期），供模組 05 使用")
     args = p.parse_args()
     days = date_range(args.start, args.end)
     DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
@@ -575,6 +625,11 @@ def main() -> None:
 
     build_gantries(con, cfg)
     build_interchanges(con)
+    if args.did_extension:
+        build_did_bins(con, sorted(set(days) | set(did_extension_days(cfg))))
+        con.close()
+        log.info("完成（%.0f 秒）", time.time() - t0)
+        return
     build_calendar(con, cfg, days)
     if not args.skip_trips:
         build_trips(con, cfg, days)

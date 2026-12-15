@@ -43,3 +43,9 @@
 - 全期資料規模：corridor_trips 約 2,523 萬趟、trip_passes 約 8,000 萬筆；01 全跑約 6.5 分鐘（`--skip-trips` 只重建時空表約 10 秒）、03 約 4 分鐘、04 約 15 分鐘
 - `tests/test_pricing_sim.py`：現行政策參數下 `simulate()` 必須零變動
 - 本機 PyPI 官方 CDN 下載常中斷，安裝套件時可加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`
+
+## 6. RQ4 擴充樣本與參數出處（2026-12-16）
+- RQ4 擴充：`python src/00_fetch_data.py --did-extension`（只抓 M06A，183 天，約 1 小時）→ `python src/01_etl_duckdb.py --did-extension`（輸出 `did_od_bins.parquet`）→ `python src/05_elasticity_did.py`
+- 價格事件清單在 config `did.extra_events`，每筆附遠通電收公告網址；2018 年起所有連假與單一國定假日都取消 20km 優惠
+- 時間價值、油耗、排放係數的出處寫在 config 註解與 app「資料來源與參考文獻」頁；app 的連結皆已實際開啟確認
+- **M06A 資料特性**：夜間免費的連假日，M06A 會在 05:00 恢復收費時把行駛中的旅次切成兩段（04:56–04:59 結束、05:00–05:03 開始的旅次異常增加），模組 05 只用 05:30 以後出發的旅次

@@ -17,6 +17,7 @@ TDCS 有兩種檔案格式：較舊的日期為每日一個 tar.gz，最近的�
     python src/00_fetch_data.py --date 2026-11-10              # 測試單日
     python src/00_fetch_data.py                                # 依 config 的 study_period 全部下載
     python src/00_fetch_data.py --start 2026-09-01 --end 2026-09-07 --only tdcs events
+    python src/00_fetch_data.py --did-extension                # 模組 05 擴充樣本（只抓 M06A）
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from common import (
     ROOT,
     corridor_gantry_ids,
     date_range,
+    did_extension_days,
     load_config,
     setup_logging,
 )
@@ -614,6 +616,8 @@ def parse_args(cfg: dict[str, Any]) -> argparse.Namespace:
     p.add_argument("--datasets", nargs="+", choices=list(TDCS_COLUMNS),
                    default=cfg["fetch"]["tdcs_datasets"], help="TDCS 資料集")
     p.add_argument("--force", action="store_true", help="已存在的輸出也重新下載")
+    p.add_argument("--did-extension", action="store_true",
+                   help="只下載模組 05 彈性擴充樣本的 M06A（config did.extension 的週末與事件日）")
     return p.parse_args()
 
 
@@ -621,6 +625,9 @@ def main() -> None:
     cfg = load_config()
     args = parse_args(cfg)
     days = [args.date] if args.date else date_range(args.start, args.end)
+    if args.did_extension:
+        days = did_extension_days(cfg)
+        args.only, args.datasets = ["tdcs"], ["M06A"]
     fc = cfg["fetch"]
     dl = Downloader(timeout=fc["timeout_sec"], retries=fc["retries"], workers=fc["workers"])
     manifest = Manifest(MANIFEST_PATH)

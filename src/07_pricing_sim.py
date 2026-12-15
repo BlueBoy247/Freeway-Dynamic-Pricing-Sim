@@ -50,6 +50,7 @@ class PolicyParams:
     apply_vehicle_classes: tuple[str, ...] = ("small", "large", "trailer")
     elasticity_scale: float = 1.0          # 敏感度分析：彈性 × 此倍數
     vot_scale: float = 1.0                 # 敏感度分析：時間價值 × 此倍數
+    shift_scale: float = 1.0               # 敏感度分析：「轉移至肩峰」比例 × 此倍數（其餘依比例改道／取消）
     elasticity_overrides: tuple[tuple[str, float], ...] = ()   # (族群, 彈性) 覆寫 config 值
 
     @staticmethod
@@ -284,7 +285,13 @@ def simulate(params: PolicyParams | None = None, sd: SimData | None = None) -> d
     dq = q1 - q0                                       # < 0：減少；> 0：誘發
 
     # 2. 減少旅次的去向
-    split = ec["response_split"]
+    split = dict(ec["response_split"])
+    if p.shift_scale != 1.0:
+        # 轉移比例改變時，其餘份額依原比例分給改道／改搭與取消（三者合計仍為 1）
+        sh = min(1.0, split["shift_to_shoulder"] * p.shift_scale)
+        rest = split["mode_or_route_switch"] + split["cancel"]
+        split = {"shift_to_shoulder": sh, "mode_or_route_switch": split["mode_or_route_switch"] / rest * (1 - sh),
+                 "cancel": split["cancel"] / rest * (1 - sh)}
     lost = np.where(is_peak & (dq < 0), -dq, 0.0)
     shifted = lost * split["shift_to_shoulder"]
     switched = lost * split["mode_or_route_switch"]
@@ -435,12 +442,14 @@ def run_scenarios(cfg: dict[str, Any], log: Any) -> None:
                  r["summary"]["revenue_change"])
     pd.DataFrame(rows).to_parquet(DATA_PROCESSED / "scenarios.parquet", index=False)
 
-    # 敏感度：以「尖峰 1.5 倍＋離峰 0.7 倍」為中心，彈性 ×0.5/×1.5、VOT ±30%
+    # 敏感度：以「尖峰 1.5 倍＋離峰 0.7 倍」為中心，彈性 ×0.5/×1.5、VOT ±30%、肩峰轉移比例 ×0.5/×1.5
+    # （模組 05 的 05:00 收費斷點未見明顯的提前出發，轉移比例的假設可能偏樂觀）
     center = SCENARIOS["尖峰 1.5 倍＋離峰 0.7 倍"]
     sens = []
     base = simulate(PolicyParams.from_config(cfg, **center), sd)["summary"]
     for label, kw in (("彈性 ×0.5", {"elasticity_scale": 0.5}), ("彈性 ×1.5", {"elasticity_scale": 1.5}),
-                      ("時間價值 −30%", {"vot_scale": 0.7}), ("時間價值 +30%", {"vot_scale": 1.3})):
+                      ("時間價值 −30%", {"vot_scale": 0.7}), ("時間價值 +30%", {"vot_scale": 1.3}),
+                      ("肩峰轉移比例 ×0.5", {"shift_scale": 0.5}), ("肩峰轉移比例 ×1.5", {"shift_scale": 1.5})):
         r = simulate(PolicyParams.from_config(cfg, **center, **kw), sd)["summary"]
         sens.append({"variation": label, **{m: r[m] for m in KEY_METRICS}, **{f"{m}_center": base[m] for m in KEY_METRICS}})
     pd.DataFrame(sens).to_parquet(DATA_PROCESSED / "sensitivity.parquet", index=False)

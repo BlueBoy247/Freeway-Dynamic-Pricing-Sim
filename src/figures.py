@@ -251,21 +251,85 @@ def shap_group_fig(group_imp: pd.DataFrame, var: str, var_zh: str) -> go.Figure:
     return fig
 
 
-def dose_response_fig(panel: pd.DataFrame) -> go.Figure:
-    """各 OD：處理日相對一般週末的旅次量變化（log 差）vs 一般化成本變動率；點大小 = 週末旅次量。"""
-    g = panel.groupby(["od_id", "suspend"]).agg(trips=("trips", "mean")).unstack()
-    g.columns = ["weekend", "suspend"]
-    g = g.join(panel.drop_duplicates("od_id").set_index("od_id")[["pct_dgc", "L"]])
-    g["dlog"] = np.log1p(g.suspend) - np.log1p(g.weekend)
-    g["dlog_adj"] = g.dlog - np.average(g.dlog, weights=g.weekend)   # 去除共同的連假效果
-    fig = go.Figure(go.Scatter(
-        x=g.pct_dgc, y=g.dlog_adj, mode="markers",
-        marker=dict(size=np.clip(np.sqrt(g.weekend) / 2, 4, 30), color=SERIES[0], opacity=0.55,
+KIND_ZH = {"holiday": "連續假期", "discount_weekend": "清明前週末（7 折）", "single_day": "單日國定假日",
+           "spring_festival": "春節"}
+BAND_ZH = {"short": "短程（< 20 km）", "medium": "中程（20–50 km）", "long": "長途（≥ 50 km）"}
+
+
+def dose_response_fig(panel: pd.DataFrame, kind: str | None = None) -> go.Figure:
+    """各 OD：事件日相對對照日的旅次量 log 變化 vs 一般化成本變動率（可限定事件類型，同一 OD 取平均）。
+
+    panel 欄位：event, kind, od, L, pct_dgc, dlog, control_trips（模組 05 的 did_panel）
+    """
+    d = panel if kind is None else panel[panel.kind == kind]
+    g = d.groupby("od").agg(pct_dgc=("pct_dgc", "mean"), dlog=("dlog", "mean"), L=("L", "first"),
+                            w=("control_trips", "first"))
+    g["dlog_adj"] = g.dlog - np.average(g.dlog, weights=g.w)        # 扣除共同的事件效果
+    slope = np.polyfit(g.pct_dgc, g.dlog_adj, 1, w=np.sqrt(g.w))
+    xs = np.linspace(g.pct_dgc.min(), g.pct_dgc.max(), 50)
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=g.pct_dgc, y=g.dlog_adj, mode="markers", name="OD 對",
+        marker=dict(size=np.clip(np.sqrt(g.w) / 2, 4, 30), color=SERIES[0], opacity=0.55,
                     line=dict(color="#ffffff", width=1)),
-        customdata=np.stack([g.index, g.L, g.weekend], axis=1),
-        hovertemplate=("%{customdata[0]}<br>長度 %{customdata[1]:.1f} km<br>週末日均 %{customdata[2]:.0f} 趟<br>"
-                       "ΔGC %{x:.1%}<br>旅次 log 變化（扣除共同連假效果）%{y:.3f}<extra></extra>")))
-    fig.update_layout(title="連假暫停 20km 優惠：各 OD 的一般化成本變動 vs 旅次量變化",
-                      xaxis=dict(title="一般化成本變動率 %ΔGC", tickformat=".0%"),
-                      yaxis=dict(title="旅次量 log 變化（相對一般週末，已扣除平均）"), height=480)
+        customdata=np.stack([g.index, g.L, g.w], axis=1),
+        hovertemplate=("%{customdata[0]}<br>長度 %{customdata[1]:.1f} km<br>對照日均 %{customdata[2]:.0f} 趟<br>"
+                       "ΔGC %{x:.1%}<br>旅次 log 變化（扣除共同效果）%{y:.3f}<extra></extra>")))
+    fig.add_trace(go.Scatter(x=xs, y=np.polyval(slope, xs), mode="lines", name=f"加權迴歸線（斜率 {slope[0]:.2f}）",
+                             line=dict(color=SERIES[1], width=2)))
+    fig.add_hline(y=0, line=dict(color=GRAY, width=1))
+    fig.add_vline(x=0, line=dict(color=GRAY, width=1))
+    fig.update_layout(title=f"劑量反應：一般化成本變動 vs 旅次量變化（{KIND_ZH.get(kind, '全部事件')}）",
+                      xaxis=dict(title="一般化成本變動率 %ΔGC（短程漲、長途降）", tickformat=".0%"),
+                      yaxis=dict(title="旅次量 log 變化（相對對照日，已扣除平均）"), height=480,
+                      legend=dict(orientation="h", y=-0.2))
+    return fig
+
+
+def event_forest_fig(ev: pd.DataFrame, placebo: pd.DataFrame, v: str = "_weighted") -> go.Figure:
+    """各價格事件的 β 與 95% 信賴區間；灰色帶為假事件（一般週末）β 的 2.5–97.5 百分位。
+
+    v：估計變體欄位後綴（"_weighted" 旅次加權、"" OD 等權、"_within_band" 距離帶內）。
+    """
+    ev = ev.sort_values("start").copy()
+    ev["b"], ev["s"], ev["p"] = ev[f"beta{v}"], ev[f"se{v}"], ev[f"ri_pvalue{v}"]
+    fig = go.Figure()
+    for rate in (0.9, 0.63):
+        b = placebo.loc[placebo.rate_small == rate, f"beta{v}"]
+        if len(b):
+            lo, hi = np.quantile(b, [0.025, 0.975])
+            fig.add_vrect(x0=lo, x1=hi, fillcolor=GRAY, opacity=0.18 if rate == 0.9 else 0.10, line_width=0)
+    for i, (kind, d) in enumerate(ev.groupby("kind", sort=False)):
+        fig.add_trace(go.Scatter(
+            x=d.b, y=d.event, mode="markers", name=KIND_ZH.get(kind, kind),
+            marker=dict(size=10, color=SERIES[i % len(SERIES)], line=dict(color="#ffffff", width=2)),
+            error_x=dict(type="data", array=1.96 * d.s, color=SERIES[i % len(SERIES)], thickness=2, width=0),
+            customdata=np.stack([d.treated_days, d.n_control_days, d.p], axis=1),
+            hovertemplate=("%{y}<br>β = %{x:.2f}<br>處理日 %{customdata[0]}<br>對照日 %{customdata[1]} 天<br>"
+                           "隨機化 p = %{customdata[2]:.3f}<extra></extra>")))
+    fig.add_vline(x=0, line=dict(color=INK_2, width=1))
+    vz = {"_weighted": "旅次加權", "": "OD 等權", "_within_band": "距離帶內"}.get(v, v)
+    fig.update_layout(title=f"各價格事件的彈性估計（{vz}；灰帶：一般週末假事件的 95% 範圍）",
+                      xaxis=dict(title="β（一般化成本彈性）"), yaxis=dict(autorange="reversed", title=None, automargin=True),
+                      height=max(440, 30 * len(ev) + 180), legend=dict(orientation="h", y=-0.18), margin=dict(l=20))
+    return fig
+
+
+def bunching_fig(b: pd.DataFrame) -> go.Figure:
+    """05:00 收費斷點：夜間免費連假日相對一般週末的出發量比值（已用 06:00 後標準化），依距離帶。"""
+    fig = go.Figure()
+    for i, band in enumerate(["short", "medium", "long"]):
+        d = b[b.band == band].sort_values("bin15")
+        fig.add_trace(go.Scatter(x=d.time, y=d.ratio, mode="lines+markers", name=BAND_ZH[band], connectgaps=False,
+                                 line=dict(color=SERIES[i], width=2), marker=dict(size=8),
+                                 hovertemplate=f"{BAND_ZH[band]}<br>%{{x}}<br>比值 %{{y:.2f}}<extra></extra>"))
+    fig.add_hline(y=1, line=dict(color=GRAY, width=1, dash="dot"))
+    fig.add_vline(x="05:00", line=dict(color=INK_2, width=1, dash="dash"))
+    fig.add_annotation(x="05:00", y=1, yref="paper", text="05:00 開始收費", showarrow=False, xanchor="left",
+                       yanchor="top", xshift=4)
+    fig.add_annotation(x="05:00", y=0, yref="paper", text="05:00–05:15 略去（M06A 在恢復收費時切分旅次）",
+                       showarrow=False, xanchor="left", yanchor="bottom", xshift=4, font=dict(size=11, color=INK_2))
+    fig.update_layout(title="連假 05:00 收費斷點：出發時間是否提前？",
+                      xaxis=dict(title="出發時間（15 分鐘）"), yaxis=dict(title="連假 ÷ 一般週末（06:00 後 = 1）"),
+                      height=440, legend=dict(orientation="h", y=-0.2))
     return fig
