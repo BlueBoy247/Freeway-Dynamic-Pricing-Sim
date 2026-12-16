@@ -1,0 +1,37 @@
+{
+  "新竹交流道北上匯入瓶頸": {
+    "head_gantry": "01F0956N",
+    "sections": [
+      {
+        "gantry_id": "01F0979N",
+        "length_km": 2.3
+      },
+      {
+        "gantry_id": "01F0956N",
+        "length_km": 2.8
+      }
+    ],
+    "validation_od": [
+      "01F0979N",
+      "01F0928N"
+    ],
+    "free_speed_kmh": {
+      "01F0956N": 98.0,
+      "01F0979N": 101.0
+    },
+    "free_tt_min": 3.081,
+    "n_days": 61,
+    "discharge_pcu_hr_median": 3360.0,
+    "discharge_pcu_hr_p90": 3936.0,
+    "queue_share_of_bins": 0.3288,
+    "mean_daily_delay_pcu_hr": 1432.6,
+    "max_queue_pcu_p50_daily": 400.4,
+    "validation": {
+      "corr": 0.9695,
+      "mae_min": 0.2,
+      "n_bins": 3660,
+      "m06a_mean_min": 1.788,
+      "section_mean_min": 1.765
+    }
+  }
+}

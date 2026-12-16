@@ -1,0 +1,431 @@
+{
+  "k_selection": [
+    {
+      "k": 3,
+      "cost": 482424.875,
+      "silhouette_gower": 0.2094,
+      "gamma": 0.5,
+      "seconds": 16.9,
+      "cost_drop": NaN,
+      "elbow_score": NaN,
+      "chosen": false
+    },
+    {
+      "k": 4,
+      "cost": 399339.8438,
+      "silhouette_gower": 0.2053,
+      "gamma": 0.5,
+      "seconds": 19.5,
+      "cost_drop": 83085.0312,
+      "elbow_score": 27361.375,
+      "chosen": true
+    },
+    {
+      "k": 5,
+      "cost": 343616.1875,
+      "silhouette_gower": 0.2063,
+      "gamma": 0.5,
+      "seconds": 19.4,
+      "cost_drop": 55723.6562,
+      "elbow_score": 24826.0,
+      "chosen": false
+    },
+    {
+      "k": 6,
+      "cost": 312718.5312,
+      "silhouette_gower": 0.1964,
+      "gamma": 0.5,
+      "seconds": 22.1,
+      "cost_drop": 30897.6562,
+      "elbow_score": 4836.4375,
+      "chosen": false
+    },
+    {
+      "k": 7,
+      "cost": 286657.3125,
+      "silhouette_gower": 0.1926,
+      "gamma": 0.5,
+      "seconds": 24.6,
+      "cost_drop": 26061.2188,
+      "elbow_score": 4405.25,
+      "chosen": false
+    },
+    {
+      "k": 8,
+      "cost": 265001.3438,
+      "silhouette_gower": 0.1917,
+      "gamma": 0.5,
+      "seconds": 35.5,
+      "cost_drop": 21655.9688,
+      "elbow_score": NaN,
+      "chosen": false
+    }
+  ],
+  "chosen_k": 4,
+  "clusters": [
+    {
+      "cluster_id": 0,
+      "trips": 5887593,
+      "median_length": 71.2,
+      "mean_length": 98.0927,
+      "peak_share": 0.2456,
+      "am_share": 0.0,
+      "pm_share": 0.2456,
+      "weekday_share": 0.622,
+      "freight_share": 0.0943,
+      "small_share": 0.8864,
+      "median_corridor_sec": 802.0,
+      "mean_corridor_km": 19.0316,
+      "mean_hour": 17.2855,
+      "mode_hour": 16,
+      "name_zh": "下午晚間長途・跨廊道（尖峰占 25%）"
+    },
+    {
+      "cluster_id": 1,
+      "trips": 7940068,
+      "median_length": 70.5,
+      "mean_length": 92.9305,
+      "peak_share": 0.1939,
+      "am_share": 0.1939,
+      "pm_share": 0.0,
+      "weekday_share": 0.6683,
+      "freight_share": 0.1092,
+      "small_share": 0.8733,
+      "median_corridor_sec": 834.0,
+      "mean_corridor_km": 19.198,
+      "mean_hour": 10.8029,
+      "mode_hour": 14,
+      "name_zh": "上午長途・跨廊道（尖峰占 19%）"
+    },
+    {
+      "cluster_id": 2,
+      "trips": 5656302,
+      "median_length": 13.8,
+      "mean_length": 24.2999,
+      "peak_share": 0.3451,
+      "am_share": 0.0,
+      "pm_share": 0.3451,
+      "weekday_share": 0.733,
+      "freight_share": 0.0284,
+      "small_share": 0.9585,
+      "median_corridor_sec": 0.0,
+      "mean_corridor_km": 4.6983,
+      "mean_hour": 17.8114,
+      "mode_hour": 17,
+      "name_zh": "下午晚間短程・局部（尖峰占 35%）"
+    },
+    {
+      "cluster_id": 3,
+      "trips": 5745263,
+      "median_length": 13.8,
+      "mean_length": 23.4927,
+      "peak_share": 0.3634,
+      "am_share": 0.3634,
+      "pm_share": 0.0,
+      "weekday_share": 0.7643,
+      "freight_share": 0.055,
+      "small_share": 0.9322,
+      "median_corridor_sec": 0.0,
+      "mean_corridor_km": 4.9544,
+      "mean_hour": 9.6544,
+      "mode_hour": 7,
+      "name_zh": "上午短程・局部（尖峰占 36%）"
+    }
+  ],
+  "rule_vs_cluster_crosstab": [
+    {
+      "rule_segment": "freight",
+      "cluster_id": 0,
+      "trips": 555487
+    },
+    {
+      "rule_segment": "freight",
+      "cluster_id": 1,
+      "trips": 867064
+    },
+    {
+      "rule_segment": "freight",
+      "cluster_id": 2,
+      "trips": 160386
+    },
+    {
+      "rule_segment": "freight",
+      "cluster_id": 3,
+      "trips": 315888
+    },
+    {
+      "rule_segment": "long",
+      "cluster_id": 0,
+      "trips": 3350628
+    },
+    {
+      "rule_segment": "long",
+      "cluster_id": 1,
+      "trips": 4519313
+    },
+    {
+      "rule_segment": "long",
+      "cluster_id": 2,
+      "trips": 747362
+    },
+    {
+      "rule_segment": "long",
+      "cluster_id": 3,
+      "trips": 622524
+    },
+    {
+      "rule_segment": "medium",
+      "cluster_id": 0,
+      "trips": 1861414
+    },
+    {
+      "rule_segment": "medium",
+      "cluster_id": 1,
+      "trips": 2499807
+    },
+    {
+      "rule_segment": "medium",
+      "cluster_id": 2,
+      "trips": 817231
+    },
+    {
+      "rule_segment": "medium",
+      "cluster_id": 3,
+      "trips": 882944
+    },
+    {
+      "rule_segment": "short",
+      "cluster_id": 0,
+      "trips": 120064
+    },
+    {
+      "rule_segment": "short",
+      "cluster_id": 1,
+      "trips": 53884
+    },
+    {
+      "rule_segment": "short",
+      "cluster_id": 2,
+      "trips": 3931323
+    },
+    {
+      "rule_segment": "short",
+      "cluster_id": 3,
+      "trips": 3923907
+    }
+  ],
+  "ari_rule_vs_cluster": 0.2123,
+  "burden": [
+    {
+      "grp": "long",
+      "trips": 9239827,
+      "peak_corridor_vkm": 28528454.75,
+      "peak_bottleneck_vkm": 9089747.45,
+      "subsidy": 192402492.0,
+      "toll": 1050273496.4001,
+      "mean_length": 118.0971,
+      "trips_share": 0.3662,
+      "peak_corridor_vkm_share": 0.3744,
+      "peak_bottleneck_vkm_share": 0.3815,
+      "subsidy_share": 0.404,
+      "toll_share": 0.7332,
+      "benefit_contribution_ratio": 1.059,
+      "benefit_contribution_ratio_corridor": 1.079,
+      "label": "長途（>50 km）"
+    },
+    {
+      "grp": "short",
+      "trips": 8029178,
+      "peak_corridor_vkm": 16805549.4,
+      "peak_bottleneck_vkm": 5646481.7,
+      "subsidy": 95553747.1995,
+      "toll": 5002100.1,
+      "mean_length": 10.5913,
+      "trips_share": 0.3182,
+      "peak_corridor_vkm_share": 0.2206,
+      "peak_bottleneck_vkm_share": 0.237,
+      "subsidy_share": 0.2006,
+      "toll_share": 0.0035,
+      "benefit_contribution_ratio": 0.8466,
+      "benefit_contribution_ratio_corridor": 0.9097,
+      "label": "短程（<20 km）"
+    },
+    {
+      "grp": "medium",
+      "trips": 6061396,
+      "peak_corridor_vkm": 25113813.35,
+      "peak_bottleneck_vkm": 7219477.75,
+      "subsidy": 132627054.0,
+      "toll": 101043222.2002,
+      "mean_length": 32.9239,
+      "trips_share": 0.2403,
+      "peak_corridor_vkm_share": 0.3296,
+      "peak_bottleneck_vkm_share": 0.303,
+      "subsidy_share": 0.2785,
+      "toll_share": 0.0705,
+      "benefit_contribution_ratio": 0.9191,
+      "benefit_contribution_ratio_corridor": 0.8449,
+      "label": "中程（20–50 km）"
+    },
+    {
+      "grp": "freight",
+      "trips": 1898825,
+      "peak_corridor_vkm": 5743183.35,
+      "peak_bottleneck_vkm": 1870074.55,
+      "subsidy": 55648182.9,
+      "toll": 276168083.8,
+      "mean_length": 111.6595,
+      "trips_share": 0.0753,
+      "peak_corridor_vkm_share": 0.0754,
+      "peak_bottleneck_vkm_share": 0.0785,
+      "subsidy_share": 0.1169,
+      "toll_share": 0.1928,
+      "benefit_contribution_ratio": 1.4887,
+      "benefit_contribution_ratio_corridor": 1.5502,
+      "label": "重型貨運"
+    },
+    {
+      "grp": "0",
+      "trips": 5887593,
+      "peak_corridor_vkm": 27730319.55,
+      "peak_bottleneck_vkm": 8286660.95,
+      "subsidy": 128227123.7,
+      "toll": 564280805.9001,
+      "mean_length": 98.0927,
+      "trips_share": 0.2334,
+      "peak_corridor_vkm_share": 0.364,
+      "peak_bottleneck_vkm_share": 0.3478,
+      "subsidy_share": 0.2693,
+      "toll_share": 0.3939,
+      "benefit_contribution_ratio": 0.7742,
+      "benefit_contribution_ratio_corridor": 0.7398,
+      "label": "下午晚間長途・跨廊道（尖峰占 25%）"
+    },
+    {
+      "grp": "1",
+      "trips": 7940068,
+      "peak_corridor_vkm": 28291112.8,
+      "peak_bottleneck_vkm": 9493276.8,
+      "subsidy": 177770892.7,
+      "toll": 713013660.9007,
+      "mean_length": 92.9305,
+      "trips_share": 0.3147,
+      "peak_corridor_vkm_share": 0.3713,
+      "peak_bottleneck_vkm_share": 0.3984,
+      "subsidy_share": 0.3733,
+      "toll_share": 0.4977,
+      "benefit_contribution_ratio": 0.9369,
+      "benefit_contribution_ratio_corridor": 1.0053,
+      "label": "上午長途・跨廊道（尖峰占 19%）"
+    },
+    {
+      "grp": "2",
+      "trips": 5656302,
+      "peak_corridor_vkm": 9488541.55,
+      "peak_bottleneck_vkm": 2789729.25,
+      "subsidy": 82979666.3997,
+      "toll": 79762688.1,
+      "mean_length": 24.2999,
+      "trips_share": 0.2242,
+      "peak_corridor_vkm_share": 0.1245,
+      "peak_bottleneck_vkm_share": 0.1171,
+      "subsidy_share": 0.1742,
+      "toll_share": 0.0557,
+      "benefit_contribution_ratio": 1.4881,
+      "benefit_contribution_ratio_corridor": 1.3991,
+      "label": "下午晚間短程・局部（尖峰占 35%）"
+    },
+    {
+      "grp": "3",
+      "trips": 5745263,
+      "peak_corridor_vkm": 10681026.95,
+      "peak_bottleneck_vkm": 3256114.45,
+      "subsidy": 87253793.2998,
+      "toll": 75429747.6,
+      "mean_length": 23.4927,
+      "trips_share": 0.2277,
+      "peak_corridor_vkm_share": 0.1402,
+      "peak_bottleneck_vkm_share": 0.1367,
+      "subsidy_share": 0.1832,
+      "toll_share": 0.0527,
+      "benefit_contribution_ratio": 1.3406,
+      "benefit_contribution_ratio_corridor": 1.3069,
+      "label": "上午短程・局部（尖峰占 36%）"
+    }
+  ],
+  "od_profiles": [
+    {
+      "profile_label_zh": "平坦型",
+      "n_od": 744,
+      "trips": 1465661
+    },
+    {
+      "profile_label_zh": "早峰單峰型",
+      "n_od": 1040,
+      "trips": 8606691
+    },
+    {
+      "profile_label_zh": "晚峰單峰型",
+      "n_od": 942,
+      "trips": 7064090
+    }
+  ],
+  "od_profile_k_selection": [
+    {
+      "k": 2,
+      "kmeans_silhouette": 0.1447,
+      "kmeans_db": 2.16,
+      "ward_silhouette": 0.1295,
+      "ward_db": 2.3804,
+      "ari_kmeans_ward": 0.1928
+    },
+    {
+      "k": 3,
+      "kmeans_silhouette": 0.1495,
+      "kmeans_db": 1.7811,
+      "ward_silhouette": 0.1017,
+      "ward_db": 2.0558,
+      "ari_kmeans_ward": 0.4101
+    },
+    {
+      "k": 4,
+      "kmeans_silhouette": 0.1237,
+      "kmeans_db": 1.8964,
+      "ward_silhouette": 0.1063,
+      "ward_db": 2.0333,
+      "ari_kmeans_ward": 0.2662
+    },
+    {
+      "k": 5,
+      "kmeans_silhouette": 0.1318,
+      "kmeans_db": 1.8339,
+      "ward_silhouette": 0.0867,
+      "ward_db": 2.054,
+      "ari_kmeans_ward": 0.3833
+    },
+    {
+      "k": 6,
+      "kmeans_silhouette": 0.1098,
+      "kmeans_db": 1.9306,
+      "ward_silhouette": 0.0826,
+      "ward_db": 1.9045,
+      "ari_kmeans_ward": 0.3031
+    },
+    {
+      "k": 7,
+      "kmeans_silhouette": 0.1126,
+      "kmeans_db": 1.8255,
+      "ward_silhouette": 0.0879,
+      "ward_db": 1.9304,
+      "ari_kmeans_ward": 0.3553
+    },
+    {
+      "k": 8,
+      "kmeans_silhouette": 0.1115,
+      "kmeans_db": 1.8263,
+      "ward_silhouette": 0.0903,
+      "ward_db": 1.8361,
+      "ari_kmeans_ward": 0.408
+    }
+  ]
+}

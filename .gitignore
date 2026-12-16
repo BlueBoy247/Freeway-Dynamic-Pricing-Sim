@@ -25,3 +25,36 @@ reports/figures/*.html
 .pytest_cache/
 data/processed/*.log
 data/processed/*.out
+
+# 儀表板（app.py）讀取的處理後產物：納入版本控制，供 Streamlit Community Cloud 部署（合計約 58 MB）
+# 其餘大型中間產物（corridor_trips、trip_passes、did_od_bins 等）仍排除；重新產生後須一併 commit 這些檔案
+!data/processed/bottleneck_ranking.parquet
+!data/processed/cluster_k_selection.parquet
+!data/processed/did_bunching.parquet
+!data/processed/did_event_estimates.parquet
+!data/processed/did_panel.parquet
+!data/processed/did_placebo.parquet
+!data/processed/forecast_eval.parquet
+!data/processed/forecast_importance.parquet
+!data/processed/gantries.parquet
+!data/processed/group_burden.parquet
+!data/processed/od_accessibility.parquet
+!data/processed/od_profiles.parquet
+!data/processed/peak_composition.parquet
+!data/processed/queue_inputs.parquet
+!data/processed/queue_validation.parquet
+!data/processed/sankey_flows.parquet
+!data/processed/scenarios.parquet
+!data/processed/sensitivity.parquet
+!data/processed/sim_cell_gantry.parquet
+!data/processed/sim_cells.parquet
+!data/processed/sim_gantry_base.parquet
+!data/processed/speed_flow_points.parquet
+!data/processed/speed_heatmap.parquet
+!data/processed/cluster_summary.json
+!data/processed/data_quality.json
+!data/processed/diagnosis_summary.json
+!data/processed/elasticity_estimates.json
+!data/processed/forecast_metrics.json
+!data/processed/queue_params.json
+!data/processed/speed_flow_params.json

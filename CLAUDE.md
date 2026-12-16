@@ -42,6 +42,8 @@
 - 共用：`src/common.py`（路徑、config、`segment_sql`、`import_module_file` 匯入數字開頭的模組）、`src/viz.py`（色票與 Plotly 樣板）、`src/figures.py`（所有圖表函式，模組與 app 共用）
 - 全期資料規模：corridor_trips 約 2,523 萬趟、trip_passes 約 8,000 萬筆；01 全跑約 6.5 分鐘（`--skip-trips` 只重建時空表約 10 秒）、03 約 4 分鐘、04 約 15 分鐘
 - `tests/test_pricing_sim.py`：現行政策參數下 `simulate()` 必須零變動
+- 套件：`requirements.txt` 只含儀表板套件（部署用，版本固定）；完整流程用 `requirements-pipeline.txt`
+- 部署：Streamlit Community Cloud 讀取 repo 中的 `data/processed/` 產物（白名單在 `.gitignore` 末段）；app 新增讀取的產物須加入白名單
 - 本機 PyPI 官方 CDN 下載常中斷，安裝套件時可加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`
 
 ## 6. RQ4 擴充樣本與參數出處（2026-12-16）

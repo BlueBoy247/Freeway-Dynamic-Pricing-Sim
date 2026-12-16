@@ -1,0 +1,140 @@
+{
+  "top10": [
+    {
+      "gantry_id": "01F0256N",
+      "section": "三重→臺北",
+      "slow_share_peak": 0.7728,
+      "slow_share_am": 0.8925,
+      "slow_share_pm": 0.653
+    },
+    {
+      "gantry_id": "01F0557S",
+      "section": "中壢服務區→內壢",
+      "slow_share_peak": 0.7036,
+      "slow_share_am": 0.8274,
+      "slow_share_pm": 0.5797
+    },
+    {
+      "gantry_id": "01F0182S",
+      "section": "內湖→圓山",
+      "slow_share_peak": 0.6311,
+      "slow_share_am": 0.3015,
+      "slow_share_pm": 0.9608
+    },
+    {
+      "gantry_id": "01F0413N",
+      "section": "林口(文化北路)→林口(文化一路)",
+      "slow_share_peak": 0.606,
+      "slow_share_am": 0.6835,
+      "slow_share_pm": 0.5285
+    },
+    {
+      "gantry_id": "01F0293N",
+      "section": "五股→三重",
+      "slow_share_peak": 0.5952,
+      "slow_share_am": 0.8506,
+      "slow_share_pm": 0.3397
+    },
+    {
+      "gantry_id": "01F0467N",
+      "section": "桃園(49A)→林口(文化北路)",
+      "slow_share_peak": 0.5838,
+      "slow_share_am": 0.8716,
+      "slow_share_pm": 0.296
+    },
+    {
+      "gantry_id": "01F0956N",
+      "section": "新竹(科學園區)→新竹(新竹、竹東)",
+      "slow_share_peak": 0.5647,
+      "slow_share_am": 0.1758,
+      "slow_share_pm": 0.9536
+    },
+    {
+      "gantry_id": "01F0633N",
+      "section": "平鎮系統→中壢",
+      "slow_share_peak": 0.5335,
+      "slow_share_am": 0.5551,
+      "slow_share_pm": 0.5118
+    },
+    {
+      "gantry_id": "01F0532S",
+      "section": "機場系統→中壢服務區",
+      "slow_share_peak": 0.5089,
+      "slow_share_am": 0.6981,
+      "slow_share_pm": 0.3197
+    },
+    {
+      "gantry_id": "01F0153S",
+      "section": "東湖→內湖",
+      "slow_share_peak": 0.5082,
+      "slow_share_am": 0.2095,
+      "slow_share_pm": 0.8069
+    }
+  ],
+  "corridor_rank": [
+    {
+      "gantry_id": "01F0956N",
+      "rank": 7,
+      "slow_share_peak": 0.5647
+    },
+    {
+      "gantry_id": "01F0880S",
+      "rank": 25,
+      "slow_share_peak": 0.281
+    },
+    {
+      "gantry_id": "01F0979N",
+      "rank": 47,
+      "slow_share_peak": 0.1364
+    },
+    {
+      "gantry_id": "01F0950S",
+      "rank": 52,
+      "slow_share_peak": 0.1236
+    },
+    {
+      "gantry_id": "01F0928S",
+      "rank": 61,
+      "slow_share_peak": 0.0767
+    },
+    {
+      "gantry_id": "01F0750S",
+      "rank": 65,
+      "slow_share_peak": 0.0597
+    },
+    {
+      "gantry_id": "01F0928N",
+      "rank": 72,
+      "slow_share_peak": 0.043
+    },
+    {
+      "gantry_id": "01F0880N",
+      "rank": 79,
+      "slow_share_peak": 0.0344
+    },
+    {
+      "gantry_id": "01F0980S",
+      "rank": 90,
+      "slow_share_peak": 0.0173
+    },
+    {
+      "gantry_id": "01F0750N",
+      "rank": 103,
+      "slow_share_peak": 0.0071
+    }
+  ],
+  "worst_corridor_gantry": "01F0956N",
+  "worst_corridor_period": "pm_peak",
+  "peak_short_trip_share_by_gantry": {
+    "01F0750N": 0.0816,
+    "01F0750S": 0.0852,
+    "01F0880N": 0.2162,
+    "01F0880S": 0.2285,
+    "01F0928N": 0.371,
+    "01F0928S": 0.3643,
+    "01F0950S": 0.1783,
+    "01F0956N": 0.2172,
+    "01F0979N": 0.3956,
+    "01F0980S": 0.3879
+  }
+}
