@@ -1,0 +1,114 @@
+{
+  "generated_at": "2026-12-15T23:40:41",
+  "period": [
+    "2026-09-01",
+    "2026-11-30"
+  ],
+  "m06a_vs_m03a": {
+    "description": "廊道門架每日通過量：M06A 推算 ÷ M03A 偵測（第 2 天起）",
+    "overall_ratio": 1.0049,
+    "daily_ratio_p05_p50_p95": [
+      1.0001,
+      1.0014,
+      1.0309
+    ],
+    "by_gantry": [
+      {
+        "gantry_id": "01F0750N",
+        "m03a_volume": 6804304.0,
+        "m06a_passes": 6817471,
+        "ratio": 1.0019
+      },
+      {
+        "gantry_id": "01F0750S",
+        "m03a_volume": 6725271.0,
+        "m06a_passes": 6733675,
+        "ratio": 1.0012
+      },
+      {
+        "gantry_id": "01F0880N",
+        "m03a_volume": 7334441.0,
+        "m06a_passes": 7350677,
+        "ratio": 1.0022
+      },
+      {
+        "gantry_id": "01F0880S",
+        "m03a_volume": 7263657.0,
+        "m06a_passes": 7281426,
+        "ratio": 1.0024
+      },
+      {
+        "gantry_id": "01F0928N",
+        "m03a_volume": 7593753.0,
+        "m06a_passes": 7595710,
+        "ratio": 1.0003
+      },
+      {
+        "gantry_id": "01F0928S",
+        "m03a_volume": 7448267.0,
+        "m06a_passes": 7449628,
+        "ratio": 1.0002
+      },
+      {
+        "gantry_id": "01F0950S",
+        "m03a_volume": 4551858.0,
+        "m06a_passes": 4659841,
+        "ratio": 1.0237
+      },
+      {
+        "gantry_id": "01F0956N",
+        "m03a_volume": 4613158.0,
+        "m06a_passes": 4765452,
+        "ratio": 1.033
+      },
+      {
+        "gantry_id": "01F0979N",
+        "m03a_volume": 7091588.0,
+        "m06a_passes": 7093444,
+        "ratio": 1.0003
+      },
+      {
+        "gantry_id": "01F0980S",
+        "m03a_volume": 7031075.0,
+        "m06a_passes": 7032759,
+        "ratio": 1.0002
+      }
+    ]
+  },
+  "bottleneck_ts": {
+    "rows": 4003200.0,
+    "gantries": 154.0,
+    "speed_missing_rate": 0.022449290567545962,
+    "rain_missing_rate": 0.8312110311750599,
+    "incident_rate": 0.013145733413269384,
+    "zero_flow_rate": 0.0007336630695443645,
+    "expected_rows": 4036032,
+    "row_completeness": 0.9919
+  },
+  "corridor_trips": {
+    "trips": 25229226.0,
+    "ic_unmatched_rate": 0.0,
+    "short_trip_share": 0.3292064528654189,
+    "days": 91.0
+  },
+  "download_incomplete": {
+    "events/20261119": {
+      "status": "ok",
+      "files": null,
+      "expected_files": null,
+      "snapshots": 1237,
+      "expected_snapshots": 1440,
+      "rows": 2330,
+      "expected_rows": null
+    },
+    "events/20261120": {
+      "status": "ok",
+      "files": null,
+      "expected_files": null,
+      "snapshots": 1238,
+      "expected_snapshots": 1440,
+      "rows": 2789,
+      "expected_rows": null
+    }
+  }
+}

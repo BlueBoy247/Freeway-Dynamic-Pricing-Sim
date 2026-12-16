@@ -43,8 +43,15 @@ data/raw/ data/external/ data/processed/ models/ reports/
 
 ```bash
 python -m venv .venv && .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-pipeline.txt   # 完整分析流程；只看儀表板裝 requirements.txt 即可
 copy .env.sample .env            # 填入 TDX 金鑰
 python src/00_fetch_data.py      # 依序執行 00 → 07
 streamlit run app.py
 ```
+
+## 線上儀表板（Streamlit Community Cloud）
+
+儀表板只讀取 `data/processed/` 中已算好的產物（約 58 MB，清單見 `.gitignore` 末段），因此雲端不需要原始資料與金鑰。
+
+- 主程式：`app.py`；Python 版本：3.12；套件：`requirements.txt`（只含儀表板所需套件）
+- 重新執行 src/01–07 後，請一併 commit 更新後的 `data/processed/` 產物，線上版本才會同步
