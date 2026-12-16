@@ -5,14 +5,14 @@
 - speed_heatmap.parquet：方向 × 日型 × 5 分鐘時段 × 門架的平均車速與壅塞占比（熱力圖用）
 - bottleneck_ranking.parquet：國 1 主線各門架的壅塞排名
 - peak_composition.parquet：廊道門架各時段的車流組成（短程／中程／長途／重型貨運）
-- sankey_flows.parquet：最嚴重廊道瓶頸的「入口 → 門架 → 出口」流量
+- sankey_flows.parquet：各廊道門架 × 時段的「入口 → 門架 → 出口」每日平均旅次（is_default = 最嚴重瓶頸的較塞尖峰）
 - speed_flow_points.parquet：BPR 擬合使用的 15 分鐘觀測點（v/c、t/t0）
 - speed_flow_params.json：各廊道門架的 BPR 參數（t0、c、α、β、R²）
 - queue_inputs.parquet、queue_params.json、queue_validation.parquet：瓶頸點排隊模型（config queue_model）
   的每平日 × 5 分鐘疏解量 D、排隊車輛 Q、到達量 λ，參數與 M06A 旅行時間驗證
 圖表：reports/figures/02_*.html
 
-用法：python src/02_bottleneck_diagnosis.py [--queue-only]
+用法：python src/02_bottleneck_diagnosis.py [--queue-only | --sankey-only]
 """
 
 from __future__ import annotations
@@ -117,34 +117,57 @@ def _period_from_ts(ts: str, cfg: dict[str, Any]) -> str:
             f"ELSE 'offpeak' END")
 
 
+SANKEY_PERIODS: tuple[str, ...] = ("am_peak", "pm_peak", "offpeak", "weekend", "holiday")
+
+
 def build_sankey(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], rank: pd.DataFrame,
                  top_n: int = 8) -> tuple[pd.DataFrame, str, str]:
-    """最嚴重的廊道瓶頸門架，在其較壅塞的尖峰時段：入口交流道 → 門架 → 出口交流道。"""
+    """各廊道門架 × 時段：入口交流道 → 門架 → 出口交流道（每日平均旅次）。
+
+    - 時段同模組 01（平日早尖峰、晚尖峰、離峰、一般假日、連續假期），依通過該門架的時刻判斷
+    - value = 研究期間累計旅次 ÷ 該日型的天數（平日、一般假日、連續假期各自計算）
+    - 每個「門架 × 時段」各取旅次最多的 top_n 個入口與出口，其餘併為「其他入口／其他出口」
+    - is_default 標示預設顯示的組合：最嚴重的廊道瓶頸門架，在其較壅塞的尖峰時段
+    """
     worst = rank[rank.is_corridor].iloc[0]
-    period = "am_peak" if worst.slow_share_am >= worst.slow_share_pm else "pm_peak"
-    gid = worst.gantry_id
+    d_period = "am_peak" if worst.slow_share_am >= worst.slow_share_pm else "pm_peak"
+    d_gid = worst.gantry_id
     od = con.execute(f"""
-        WITH cal AS (SELECT * FROM read_parquet('{P}/calendar.parquet'))
-        SELECT t.entry_ic, t.exit_ic, count(*) AS trips
-        FROM read_parquet('{P}/trip_passes.parquet') p
-        JOIN read_parquet('{P}/corridor_trips.parquet') t USING (trip_id)
-        JOIN cal ON cal.date = CAST(p.pass_ts AS DATE)
-        WHERE p.gantry_id = '{gid}' AND {_period_from_ts('p.pass_ts', cfg)} = '{period}'
-        GROUP BY ALL
+        WITH cal AS (SELECT * FROM read_parquet('{P}/calendar.parquet') WHERE in_study),
+             ndays AS (SELECT count(*) FILTER (WHERE NOT is_weekend AND NOT is_holiday) AS n_weekday,
+                              count(*) FILTER (WHERE is_weekend AND NOT is_holiday) AS n_weekend,
+                              count(*) FILTER (WHERE is_holiday) AS n_holiday FROM cal),
+             g AS (SELECT gantry_id FROM read_parquet('{P}/gantries.parquet') WHERE is_corridor),
+             od AS (
+                SELECT p.gantry_id, {_period_from_ts('p.pass_ts', cfg)} AS period, t.entry_ic, t.exit_ic,
+                       count(*) AS trips
+                FROM read_parquet('{P}/trip_passes.parquet') p
+                JOIN g USING (gantry_id)
+                JOIN read_parquet('{P}/corridor_trips.parquet') t USING (trip_id)
+                JOIN cal ON cal.date = CAST(p.pass_ts AS DATE)
+                GROUP BY ALL)
+        SELECT od.*, trips / CASE WHEN period = 'weekend' THEN n_weekend WHEN period = 'holiday' THEN n_holiday
+                                  ELSE n_weekday END AS daily
+        FROM od, ndays
     """).df()
-    top_in = set(od.groupby("entry_ic").trips.sum().nlargest(top_n).index)
-    top_out = set(od.groupby("exit_ic").trips.sum().nlargest(top_n).index)
-    od["src"] = np.where(od.entry_ic.isin(top_in), od.entry_ic, "其他入口") + "（入）"
-    od["dst"] = np.where(od.exit_ic.isin(top_out), od.exit_ic, "其他出口") + "（出）"
-    node = f"{gid} 瓶頸"
-    flows = pd.concat([
-        od.groupby("src").trips.sum().reset_index().rename(columns={"src": "source", "trips": "value"})
-          .assign(target=node),
-        od.groupby("dst").trips.sum().reset_index().rename(columns={"dst": "target", "trips": "value"})
-          .assign(source=node),
-    ])[["source", "target", "value"]].assign(gantry_id=gid, period=period)
+    out = []
+    for (gid, period), d in od.groupby(["gantry_id", "period"]):
+        top_in = set(d.groupby("entry_ic").daily.sum().nlargest(top_n).index)
+        top_out = set(d.groupby("exit_ic").daily.sum().nlargest(top_n).index)
+        src = np.where(d.entry_ic.isin(top_in), d.entry_ic, "其他入口") + "（入）"
+        dst = np.where(d.exit_ic.isin(top_out), d.exit_ic, "其他出口") + "（出）"
+        node = f"{gid} 門架"
+        out += [d.assign(source=src).groupby("source").daily.sum().reset_index()
+                 .rename(columns={"daily": "value"}).assign(target=node),
+                d.assign(target=dst).groupby("target").daily.sum().reset_index()
+                 .rename(columns={"daily": "value"}).assign(source=node)]
+        out[-1]["gantry_id"] = out[-2]["gantry_id"] = gid
+        out[-1]["period"] = out[-2]["period"] = period
+    flows = pd.concat(out)[["source", "target", "value", "gantry_id", "period"]]
+    flows = flows[flows.period.isin(SANKEY_PERIODS)].reset_index(drop=True)
+    flows["is_default"] = (flows.gantry_id == d_gid) & (flows.period == d_period)
     flows.to_parquet(DATA_PROCESSED / "sankey_flows.parquet", index=False)
-    return flows, gid, period
+    return flows, d_gid, d_period
 
 
 def bpr(x: np.ndarray, alpha: float, beta: float) -> np.ndarray:
@@ -326,9 +349,15 @@ def main() -> None:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--queue-only", action="store_true", help="只重建點排隊模型（queue_*.parquet）")
+    ap.add_argument("--sankey-only", action="store_true", help="只重建桑基圖產物（sankey_flows.parquet）")
     args = ap.parse_args()
     cfg = load_config()
     con = duckdb.connect()
+    if args.sankey_only:
+        flows, gid, period = build_sankey(con, cfg, pd.read_parquet(DATA_PROCESSED / "bottleneck_ranking.parquet"))
+        save_fig(figures.sankey(flows[flows.is_default], f"{gid}（{PERIOD_ZH[period]}）的入口與出口交流道"),
+                 FIGURES / "02_sankey.html")
+        return
     if cfg.get("queue_model", {}).get("enabled"):
         build_queue_model(con, cfg)
     if args.queue_only:
@@ -349,7 +378,7 @@ def main() -> None:
     save_fig(figures.bottleneck_rank_bar(rank), FIGURES / "02_bottleneck_ranking.html")
     for per in ("am_peak", "pm_peak"):
         save_fig(figures.composition_bar(comp, per), FIGURES / f"02_composition_{per}.html")
-    save_fig(figures.sankey(flows, f"{gid}（{PERIOD_ZH[period]}）的入口與出口交流道"),
+    save_fig(figures.sankey(flows[flows.is_default], f"{gid}（{PERIOD_ZH[period]}）的入口與出口交流道"),
              FIGURES / "02_sankey.html")
     g = pd.read_parquet(DATA_PROCESSED / "gantries.parquet").query("is_corridor")
     order = g.sort_values(["direction", "corridor_order"]).gantry_id.tolist()

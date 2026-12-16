@@ -55,4 +55,5 @@
 ## 7. 瓶頸點排隊模型（2026-12-16）
 - 參數在 config `queue_model`；`python src/02_bottleneck_diagnosis.py --queue-only` 約 10 秒重建 `queue_*` 產物，之後重跑 07 的情境（`run_scenarios`）
 - 模組 07 的 `use_queue_model` 只替換排隊路段門架（01F0979N、01F0956N）的旅行時間，其餘門架仍用 BPR；`tests/test_pricing_sim.py` 檢查現行政策下排隊完全重現
+- `--sankey-only` 約 20 秒重建 `sankey_flows.parquet`（10 個廊道門架 × 5 個時段，value 為每日平均旅次，`is_default` 標示預設組合）
 - 結果對需求極敏感（排隊形成期間（平日 14–18 時）瓶頸到達量只比疏解率多約 1.6%），報告時以 BPR 為下限、排隊模型為上限並陳

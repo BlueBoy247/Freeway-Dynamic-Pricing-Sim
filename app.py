@@ -37,15 +37,28 @@ RQ = {
 # ---------------------------------------------------------------------------
 # 讀取資料（快取）
 # ---------------------------------------------------------------------------
-@st.cache_data
+def _mtime(path: Path) -> float:
+    return path.stat().st_mtime if path.exists() else 0.0
+
+
 def read_parquet(name: str) -> pd.DataFrame | None:
+    """讀取產物；快取以檔案修改時間為鍵，重新產生產物後不必重啟儀表板。"""
     path = DATA_PROCESSED / f"{name}.parquet"
+    return _read_parquet(path, _mtime(path))
+
+
+@st.cache_data
+def _read_parquet(path: Path, mtime: float) -> pd.DataFrame | None:
     return pd.read_parquet(path) if path.exists() else None
 
 
-@st.cache_data
 def read_json(name: str) -> dict[str, Any] | None:
     path = DATA_PROCESSED / f"{name}.json"
+    return _read_json(path, _mtime(path))
+
+
+@st.cache_data
+def _read_json(path: Path, mtime: float) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
@@ -350,12 +363,32 @@ def page_bottleneck() -> None:
 """)
 
     flows = read_parquet("sankey_flows")
-    st.subheader("瓶頸車流從哪裡來、往哪裡去")
-    chart(figures.sankey(flows, f"{flows.gantry_id.iloc[0]}（{PERIOD_ZH[flows.period.iloc[0]]}）"))
-    guide("""
-- 左側是**入口交流道**，中間是最嚴重的瓶頸門架，右側是**出口交流道**；帶子的寬度代表平日尖峰的旅次量。
+    st.subheader("車流從哪裡來、往哪裡去")
+    g_all = read_parquet("gantries").query("is_corridor").sort_values(["direction", "corridor_order"])
+    d0 = flows[flows.is_default].iloc[0] if "is_default" in flows and flows.is_default.any() else flows.iloc[0]
+    worst_tag = "（最嚴重瓶頸）"
+    wr = rank.set_index("gantry_id").loc[d0.gantry_id]
+    gids = [x for x in g_all.gantry_id if x in set(flows.gantry_id)]
+    pers = [x for x in ["am_peak", "pm_peak", "offpeak", "weekend", "holiday"] if x in set(flows.period)]
+    c1, c2 = st.columns([3, 2])
+    gid = c1.selectbox("門架", gids, index=gids.index(d0.gantry_id), key="sankey_gid",
+                       format_func=lambda x: corridor_label(x) + (worst_tag if x == d0.gantry_id else ""))
+    per = c2.selectbox("時段", pers, index=pers.index(d0.period), key="sankey_per",
+                       format_func=lambda x: PERIOD_ZH[x] + ("（此門架較塞的尖峰）" if x == d0.period else ""))
+    f = flows[(flows.gantry_id == gid) & (flows.period == per)]
+    total = f[f.source.str.endswith("（入）")].value.sum()
+    chart(figures.sankey(f, f"{corridor_label(gid)}　{PERIOD_ZH[per]}：每日平均約 {total:,.0f} 趟"))
+    guide(f"""
+- 左側是**入口交流道**（上國道的地方），中間是所選的門架，右側是**出口交流道**（下國道的地方）；
+  帶子的寬度代表**每日平均旅次數**（研究期間的累計旅次 ÷ 該日型的天數：平日 61 天、一般假日 20 天、連續假期 10 天）。
+  滑鼠移到帶子上可看數值。
+- 每個門架、時段只列出旅次最多的 8 個入口與 8 個出口，其餘合併為「其他入口／其他出口」。
+- 時段依車輛**通過這個門架的時刻**判斷，與上方「尖峰車流組成」一致。
+- **預設畫面**是廊道最嚴重的瓶頸 {d0.gantry_id}（{corridor_label(d0.gantry_id).split("（")[0]}）在它比較塞的{PERIOD_ZH[d0.period]}
+  （平日晚尖峰有 {wr.slow_share_pm:.0%} 的時間車速低於 {SLOW} km/h，早尖峰為 {wr.slow_share_am:.0%}）。
 - **看法**：如果大量車流從瓶頸附近的交流道上、又很快下去，代表瓶頸主要由短程進出的車流造成；
-  如果來自遠方（例如國 3、桃園以北），則多為長途過境。這決定了「調整短程優惠」能紓解多少瓶頸。
+  如果來自遠方（例如臺中、苗栗以南，或往桃園、臺北以北），則多為長途過境。這決定了「調整短程優惠」能紓解多少瓶頸。
+  可以切換時段，比較尖峰與離峰、平日與假日的來源差異。
 """)
 
     st.subheader("速度–流量（BPR）模型")
