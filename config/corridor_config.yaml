@@ -173,7 +173,11 @@ generalized_cost:
     occupancy: "https://www.nownews.com/news/6292949"
     fuel_price: "https://vipmbr.cpc.com.tw/mbwebs/ShowHistoryPrice_oil.aspx"
 
-# 價格反應：一般化成本彈性（暫定值，source 可設為 did，改用模組 05 的估計值）
+# 價格反應：一般化成本彈性（source 可設為 did，改用模組 05 的估計值）
+#   文獻範圍：Matas & Raymond (2003) 西班牙收費高速公路 −0.21 至 −0.83；
+#   Odeck & Bråthen (2008, TR Part A 42(1)) 挪威 19 個收費計畫短期平均 −0.45、長期 −0.82。
+#   各族群取值為本研究依「有無替代運具」設定的假設（有替代者較敏感，貨運較不敏感），
+#   模組 05 的實證界定彈性幅度約 0–1.0，儀表板另提供 ×0.5／×1.5 敏感度
 elasticity:
   source: literature
   by_segment:
@@ -183,7 +187,7 @@ elasticity:
     long_distance: -0.30
     freight: -0.15
   transit_access_threshold: 0.5   # A_od ≥ 此值，視為「有替代運具」
-  # 尖峰減少旅次的去向（三者合計 = 1）
+  # 尖峰減少旅次的去向（三者合計 = 1；本研究假設，模組 07 以 shift_scale 做敏感度）
   response_split:
     shift_to_shoulder: 0.5
     mode_or_route_switch: 0.3

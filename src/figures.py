@@ -110,7 +110,8 @@ def bpr_fit_plot(points: pd.DataFrame, params: dict[str, dict], gantry_ids: list
     cols = min(n, 5)
     rows = int(np.ceil(n / cols))
     fig = make_subplots(rows=rows, cols=cols, shared_yaxes=True, vertical_spacing=0.16,
-                        subplot_titles=[f"{g}<br>R²（分組）={params[g]['r2']:.2f}　R²（觀測）={params[g]['r2_obs']:.2f}" for g in gantry_ids])
+                        subplot_titles=[f"{labels.get(g, g)}<br><span style='font-size:11px'>R² 分組 {params[g]['r2']:.2f}"
+                                        f"｜觀測 {params[g]['r2_obs']:.2f}</span>" for g in gantry_ids])
     xs = np.linspace(0, 1.2, 100)
     for k, g in enumerate(gantry_ids):
         r, c = k // cols + 1, k % cols + 1
@@ -128,7 +129,10 @@ def bpr_fit_plot(points: pd.DataFrame, params: dict[str, dict], gantry_ids: list
                       row=r, col=c)
     fig.update_yaxes(range=[0.8, 4], title_text="t / t0", col=1)
     fig.update_xaxes(title_text="v / c")
-    fig.update_layout(title="廊道門架速度–流量（BPR）擬合", height=330 * rows + 80)
+    fig.update_annotations(font_size=12)
+    fig.update_layout(title=dict(text="廊道門架速度–流量（BPR）擬合", y=0.99, yanchor="top"),
+                      height=340 * rows + 120, margin=dict(t=130),
+                      legend=dict(orientation="h", x=1, xanchor="right", y=1.1, yanchor="bottom"))
     return fig
 
 

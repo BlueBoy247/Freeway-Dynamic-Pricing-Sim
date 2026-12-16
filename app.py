@@ -86,6 +86,107 @@ def rq_banner(*nums: int) -> None:
     st.info("\n\n".join(f"**研究問題 {n}（RQ{n}）**：{RQ[n]}" for n in nums))
 
 
+# ---------------------------------------------------------------------------
+# 名詞解釋：集中管理，研究總覽列出全部，各頁另列「本頁名詞」
+# ---------------------------------------------------------------------------
+_SH = CFG["time_windows"]["shoulder_minutes"]
+GLOSSARY: dict[str, tuple[str, str]] = {  # 名詞 → （分類, 說明）
+    # ── 基本名詞 ──
+    "門架代碼": ("基本名詞", "ETC 收費門架的編號，例如 `01F0956N` = 國道 **01** 號、**F**（主線）、**095.6** 公里、**N** 北上（S 為南下）。"
+             "門架代表「它到下一個門架」的這段路"),
+    "研究廊道": ("基本名詞", "國道 1 號湖口—新竹系統（75.0K–98.0K），南北向各 5 個門架"),
+    "尖峰／離峰": ("基本名詞", "尖峰 = 平日早上 06:30–09:30、傍晚 16:30–19:30（可在 RQ5 調整）；其餘時段與假日為離峰"),
+    "肩峰": ("基本名詞", f"交通上指**緊鄰尖峰前後的時段**（英文 shoulder period，像肩膀在頭的兩側）。本研究定義為每個尖峰開始前、"
+           f"結束後各 {_SH} 分鐘，例如早尖峰 06:30–09:30 的肩峰是 05:30–06:30 與 09:30–10:30。"
+           "「轉移至肩峰」= 用路人為了避開尖峰費率，改成提早或延後出發，但仍走國道"),
+    "壅塞": ("基本名詞", f"5 分鐘平均車速低於 {SLOW} km/h"),
+    "短程／中程／長途": ("基本名詞", "整趟國道旅程長度 < 20 km／20–50 km／≥ 50 km；20 km 以內的旅次在現行政策下完全免費"),
+    "OD（起訖對）": ("基本名詞", "一趟旅程的上國道交流道（Origin）與下國道交流道（Destination）"),
+    "PCU（小客車當量）": ("基本名詞", "把不同車種換算成小客車的數量：小客車、小貨車 = 1，大客車、大貨車 = 2，聯結車 = 3"),
+    "車·時／PCU·時": ("基本名詞", "延滯的單位：1 輛車多花 1 小時 = 1 車·時；1,000 車·時 ≈ 每天 1 萬輛車各多花 6 分鐘。"
+                   "PCU·時是先把大車換算成小客車再計算"),
+    "車公里": ("基本名詞", "車輛數 × 行駛距離；1 輛車走 10 公里 = 10 車公里，用來衡量「占用道路的量」"),
+    "百分位數": ("基本名詞", "把資料由小到大排列後的位置：第 95 百分位 = 有 95% 的資料小於這個值；第 50 百分位就是中位數"),
+    "M03A／M05A／M06A": ("基本名詞", "高速公路局交通資料庫的資料集代碼：門架車流量（每 5 分鐘）、路段車速（每 5 分鐘）、"
+                       "單車旅次軌跡（每一趟車經過哪些門架、什麼時間）"),
+    # ── 交通工程 ──
+    "自由流車速": ("交通工程", "路上車很少、駕駛可以照自己想開的速度行駛時的車速，代表「完全不塞」的基準。"
+              "BPR 模型取該門架車流量很低（v/c < 0.4）時段的車速中位數；排隊模型取平日 06–21 時車速的第 85 百分位"
+              "（85% 的時段車速低於此值）"),
+    "容量（c）與 v/c": ("交通工程", "容量 = 一段道路每小時最多能通過的車輛數，本研究取各門架流量的第 95 百分位。"
+                    "v/c = 流量 ÷ 容量，0.5 代表用掉一半容量，接近 1 代表快滿了"),
+    "BPR 模型": ("交通工程", "美國公路局（Bureau of Public Roads）1964 年提出的經驗公式：旅行時間 = 自由流旅行時間 × [1 + α(v/c)^β]。"
+               "意思是「車越多、開得越慢」，而且車接近容量時會急遽變慢（β 越大越陡）。是交通規劃最常用的速度–流量函數"),
+    "容量下降": ("交通工程", "瓶頸一旦開始排隊，車輛走走停停、起步較慢，實際通過量反而比暢通時的最高流量低。本研究最嚴重瓶頸暢通時最高約 4,000 PCU/時，排隊時只剩約 3,360 PCU/時（低約 15%）"),
+    "疏解率": ("交通工程", "瓶頸正在排隊時，每小時實際「放行」通過瓶頸的車輛數"),
+    "點排隊模型": ("交通工程", "把瓶頸想成一個收費亭：到達的車多於能放行的車，多出來的就排隊等候；"
+              "到達量 < 放行量時排隊才會消化。用來計算「排隊有多長、每輛車要等多久」"),
+    "累積曲線": ("交通工程", "把「到某個時間為止，總共到達幾輛車」和「總共通過幾輛車」各畫成一條線（Newell 方法）；"
+             "兩線的垂直距離 = 正在排隊的車數，水平距離 = 每輛車等了多久"),
+    "延滯": ("交通工程", "實際旅行時間 − 自由流旅行時間，也就是「因為塞車多花的時間」"),
+    # ── 資料探勘與機器學習 ──
+    "K-Prototypes": ("資料探勘與機器學習", "一種分群演算法，可同時處理數值（例如旅次長度、出發時刻）與類別（例如車種、平日／假日）資料，"
+                     "把相似的旅次分在同一群。是 K-Means 的延伸"),
+    "K-Means": ("資料探勘與機器學習", "最常見的分群演算法：先指定要分 k 群，反覆把每筆資料分到最近的群中心、再更新群中心，直到穩定"),
+    "Gower 距離": ("資料探勘與機器學習", "衡量兩筆「混合數值與類別欄位」資料有多不像的距離，0 = 完全一樣、1 = 完全不同"),
+    "Silhouette 係數": ("資料探勘與機器學習", "評估分群好壞的指標，介於 −1 到 1：越接近 1 代表群內很像、群間很分開；"
+                        "接近 0 代表各群有重疊；用來挑選群數 k"),
+    "ARI（調整蘭德指數）": ("資料探勘與機器學習", "比較兩種分群結果有多一致：1 = 完全相同，0 = 和隨機亂分差不多"),
+    "LightGBM": ("資料探勘與機器學習", "微軟於 2017 年發表的機器學習模型（梯度提升決策樹）。它由數百棵小型決策樹組成，"
+                 "每棵樹都在修正前面所有樹的預測誤差，最後把所有樹的結果加總；擅長處理表格資料，訓練快、準確度高"),
+    "決策樹": ("資料探勘與機器學習", "用一連串「是／否」問題做預測的模型，例如「現在車速 < 60？」→「是尖峰？」→ 預測值。"
+            "LightGBM 把很多棵決策樹組合起來"),
+    "基準模型（baseline）": ("資料探勘與機器學習", "簡單、不用訓練的預測方法，用來檢驗複雜模型是否真的比較好。本研究用三種：Naive（直接用「現在的值」當未來的值）、"
+                         "季節性 naive（用「上週同一時刻」的值）、歷史同時段平均（訓練期間同日型、同時刻的平均）"),
+    "預測時距": ("資料探勘與機器學習", "提前多久預測。t+15 分鐘 = 在現在（t）這個時刻，用現在以前的資料預測 15 分鐘後的值"),
+    "時間切分": ("資料探勘與機器學習", "依時間先後把資料分成訓練、驗證、測試三段（不打亂順序），模型只能從過去學、在「未來」檢驗，"
+             "避免偷看答案"),
+    "RMSE（均方根誤差）": ("資料探勘與機器學習", "把每次預測誤差平方、取平均、再開根號；單位和預測目標相同（例如 km/h），越小越好。"
+                       "因為先平方，**大誤差的懲罰比較重**"),
+    "MAE（平均絕對誤差）": ("資料探勘與機器學習", "每次預測誤差取絕對值後的平均，「平均差多少」，單位和預測目標相同，越小越好；"
+                        "例如車速 MAE = 5 代表平均差 5 km/h"),
+    "sMAPE（對稱平均百分比誤差）": ("資料探勘與機器學習", "誤差 ÷ 實際值與預測值的平均，再取平均，以百分比表示（0–200%）；"
+                                "可跨不同單位比較，但在數值很小時（例如深夜流量）容易偏大"),
+    "R²（決定係數）": ("資料探勘與機器學習", "模型能解釋多少資料的變動：1 = 完全解釋；0 = 和「每次都猜平均值」一樣；"
+                     "負值 = 比猜平均值還差"),
+    "SHAP": ("資料探勘與機器學習", "解釋機器學習模型的方法（源自賽局理論的 Shapley 值）。把一次預測「比平均預測高或低多少」，"
+             "公平地分配給每個特徵。例如平均預測車速 80，這次預測 50：近期車速 −25、尖峰時段 −6、下雨 +1，合計 −30。"
+             "SHAP 值的正負代表方向、絕對值代表影響大小；描述的是**模型中的關聯，不是因果**"),
+    "Gain（增益）": ("資料探勘與機器學習", "LightGBM 內建的特徵重要度：某特徵在所有決策樹中被拿來分岔時，總共降低多少預測誤差"),
+    # ── 統計與經濟 ──
+    "一般化成本": ("統計與經濟", "用路人感受到的總成本 = 通行費 + 油錢 + 時間成本（旅行時間 × 時間價值）"),
+    "時間價值": ("統計與經濟", f"用路人願意為節省 1 小時付多少錢；本研究小客車 {CFG['generalized_cost']['value_of_time_ntd_per_hr']['small']} 元/車·時"
+             "（平均時薪 × 60% × 平均乘載 1.7 人）"),
+    "價格彈性": ("統計與經濟", "成本上升 1% 時旅次量變化的百分比；−0.4 代表成本漲 10%、旅次少 4%。絕對值越大代表越「敏感」"),
+    "固定彈性需求模型": ("統計與經濟", "新旅次量 = 原旅次量 × (新成本 ÷ 原成本)^彈性；假設不論漲多少，彈性都相同"),
+    "DID（差異中的差異）": ("統計與經濟", "比較「受政策影響的組」與「沒受影響的組」在政策前後的變化差異，扣除兩組共同的變化（例如季節、景氣），"
+                       "留下政策本身的效果"),
+    "95% 信賴區間（CI）": ("統計與經濟", "估計值的不確定範圍；若重複抽樣很多次，約 95% 的區間會包含真實值"),
+    "p 值": ("統計與經濟", "假設「其實沒有效果」時，觀察到這麼極端結果的機率；< 0.05 通常視為顯著（不太可能只是巧合）"),
+    "隨機化推論": ("統計與經濟", "把沒有發生政策的日子當成「假事件」重複估計很多次，得到「沒有效果時估計值會落在哪裡」的分布，"
+              "再看真實事件是否落在分布外。事件很少時比一般 p 值可靠"),
+    "劑量反應": ("統計與經濟", "「劑量」越大（價格變動越多）、「反應」是否越大（旅次變化越多）；兩者呈一致關係是因果的佐證之一"),
+    "誘發需求": ("統計與經濟", "因為變便宜或變順暢而**新產生**的旅次（原本不會上國道的車）"),
+    "受益–貢獻比": ("統計與經濟", "某族群享有的 20 km 補貼占比 ÷ 它造成的尖峰瓶頸車公里占比；> 1 代表受益多於造成的壅塞"),
+    "替代可及性": ("統計與經濟", "0–1 的指數，衡量起訖交流道附近是否有同時連接兩端的客運或鐵路；越接近 1 越容易改搭大眾運輸"),
+    "受困通勤族負擔（CCB）": ("統計與經濟", "通勤型 OD 的尖峰旅次多付的通行費 × (1 − 替代可及性)；衡量「必須通勤、又沒替代運具」的人多付多少"),
+    "敏感度分析": ("統計與經濟", "把不確定的參數調高、調低，看結論會不會改變；結論不變代表穩健"),
+}
+GLOSSARY_GROUPS = ["基本名詞", "交通工程", "資料探勘與機器學習", "統計與經濟"]
+
+
+def glossary_table(names: list[str]) -> str:
+    rows = "\n".join(f"| **{n}** | {GLOSSARY[n][1]} |" for n in names)
+    return "| 名詞 | 意思 |\n|---|---|\n" + rows
+
+
+def terms(*names: str) -> None:
+    """頁首：本頁用到的名詞解釋（預設收合）。"""
+    with st.expander("📘 本頁名詞解釋"):
+        st.markdown(glossary_table(list(names)))
+        st.caption("完整名詞表見「研究總覽」頁。")
+
+
 def guide(md: str, title: str = "如何解讀這張圖") -> None:
     """圖表下方的解讀說明（預設收合，報告時可展開）。"""
     with st.expander(f"📖 {title}"):
@@ -119,8 +220,13 @@ def page_overview() -> None:
 - 每張圖下方都有 **📖 如何解讀這張圖**，點開可看到座標、顏色的意義與重點。
 - 圖表可以縮放、滑鼠移到資料點上會顯示數值；圖例可以點選隱藏或顯示某個系列。
 - **RQ5 政策實驗室**的左側欄可以拉動費率參數，所有數字會即時重算。
-- 最後一頁 **資料來源與參考文獻** 附有每個資料集與參數出處的連結。
+- 最後一頁 **資料來源與參考文獻** 附有每個資料集與參數出處的連結；**研究方法與限制** 頁列出所有模型參數的依據與假設。
 """)
+    st.subheader("📘 名詞解釋")
+    st.caption("第一次看可以先讀這裡；各頁開頭的「本頁名詞解釋」也會列出該頁用到的名詞。")
+    for tab, grp in zip(st.tabs(GLOSSARY_GROUPS), GLOSSARY_GROUPS):
+        with tab:
+            st.markdown(glossary_table([n for n, (g, _) in GLOSSARY.items() if g == grp]))
 
 
 def overview_findings() -> list[dict[str, str]]:
@@ -133,15 +239,23 @@ def overview_findings() -> list[dict[str, str]]:
         short = summ.get("peak_short_trip_share_by_gantry", {})
         rows.append({"研究問題": f"RQ1 {RQ[1]}", "主要發現":
                      f"廊道最嚴重瓶頸為 {w.section}（{w.gantry_id}），平日尖峰 {w.slow_share_peak:.0%} 的時段車速低於 "
-                     f"{SLOW} km/h，在國 1 全線排第 {int(w['rank'])} 名；尖峰瓶頸車流中短程旅次占 "
-                     f"{min(short.values()):.0%}–{max(short.values()):.0%}（依門架）。" if short else ""})
+                     f"{SLOW} km/h，在國 1 全線排第 {int(w['rank'])} 名。壅塞是新竹交流道一帶匯入造成的局部排隊，"
+                     f"下午排隊形成期間到達量只比瓶頸的疏解能力多約 1.6%。該瓶頸尖峰車流中短程（< 20 km）旅次占 "
+                     f"{short.get(w.gantry_id, float('nan')):.0%}（廊道各門架介於 {min(short.values()):.0%}–{max(short.values()):.0%}）。"
+                     if short else ""})
     burden = read_parquet("group_burden")
     if burden is not None:
-        b = burden[burden.group_type == "cluster_id"].sort_values("benefit_contribution_ratio")
+        b = burden[burden.group_type == "cluster_id"]
+        rule = burden[burden.group_type == "rule_segment"].set_index("label").benefit_contribution_ratio
+        loc = b[b.label.str.contains("局部")].benefit_contribution_ratio
+        far = b[b.label.str.contains("跨廊道")].benefit_contribution_ratio
+        r_short = rule[rule.index.str.startswith("短程")]
         rows.append({"研究問題": f"RQ2 {RQ[2]}", "主要發現":
-                     f"K-Prototypes 分出 {len(b)} 群；短程局部族群的受益–貢獻比為 "
-                     f"{b.benefit_contribution_ratio.iloc[-2]:.2f}–{b.benefit_contribution_ratio.iloc[-1]:.2f}（補貼多於造成的壅塞），"
-                     f"長途跨廊道族群為 {b.benefit_contribution_ratio.iloc[0]:.2f}–{b.benefit_contribution_ratio.iloc[1]:.2f}。"})
+                     f"K-Prototypes 分出 {len(b)} 群：只在廊道內短距離進出的「局部」族群，受益–貢獻比為 "
+                     f"{loc.min():.2f}–{loc.max():.2f}（享有的補貼多於造成的瓶頸壅塞）；長途跨廊道族群為 "
+                     f"{far.min():.2f}–{far.max():.2f}。但若只依旅次長度切分，短程（< 20 km）旅次的比值為 "
+                     f"{r_short.iloc[0]:.2f}：短程旅次每趟能扣抵的金額本來就少，差別在於「是否通過瓶頸」，而不只是長短。"
+                     if len(loc) and len(far) and len(r_short) else ""})
     met = read_json("forecast_metrics")
     if met:
         vs = pd.DataFrame(met["vs_baseline"])
@@ -178,6 +292,8 @@ def overview_findings() -> list[dict[str, str]]:
 def page_bottleneck() -> None:
     st.title("RQ1　瓶頸診斷")
     rq_banner(1)
+    terms("門架代碼", "壅塞", "尖峰／離峰", "短程／中程／長途", "PCU（小客車當量）", "百分位數", "自由流車速", "容量（c）與 v/c",
+          "BPR 模型", "R²（決定係數）", "容量下降", "疏解率", "點排隊模型", "累積曲線", "延滯", "車·時／PCU·時")
     if missing("speed_heatmap", "bottleneck_ranking", "peak_composition", "sankey_flows", "speed_flow_params"):
         return
     summ = read_json("diagnosis_summary") or {}
@@ -246,7 +362,8 @@ def page_bottleneck() -> None:
     params = read_json("speed_flow_params")
     pts = read_parquet("speed_flow_points")
     g = read_parquet("gantries").query("is_corridor").sort_values(["direction", "corridor_order"])
-    chart(figures.bpr_fit_plot(pts, params, g.gantry_id.tolist(), {}))
+    chart(figures.bpr_fit_plot(pts, params, g.gantry_id.tolist(),
+                               {r.gantry_id: f"{r.gantry_id}（{DIRECTION_ZH[r.direction]}）" for r in g.itertuples()}))
     tbl = pd.DataFrame(params).T[["free_speed_kmh", "capacity_pcu_hr", "alpha", "beta", "r2", "r2_obs", "n_obs"]]
     tbl.columns = ["自由流車速", "容量 c（PCU/時）", "α", "β", "R²（分組中位數）", "R²（個別觀測）", "觀測數"]
     st.dataframe(tbl, width="stretch")
@@ -255,7 +372,10 @@ def page_bottleneck() -> None:
   （1 = 完全不塞，2 = 要花兩倍時間）。藍點是每 15 分鐘的觀測，橘線是擬合的 BPR 曲線：t/t0 = 1 + α(v/c)^β。
 - **為什麼要這條線**：政策實驗室需要回答「車流減少 X%，車速會快多少」，BPR 曲線就是把流量變化換算成車速變化的工具。
 - **為什麼分組擬合**：壅塞時流量反而下降（車子塞住過不去），同一個 v/c 會同時出現暢通與壅塞兩種狀態。
-  因此先把 v/c 分組、取每組的中位數再擬合，描述「某個流量下的典型旅行時間」。分組 R² 高、個別觀測 R² 低是正常的（限制 L4）。
+  因此先把 v/c 分組、取每組的中位數再擬合，描述「某個流量下的典型旅行時間」。
+- **兩種 R²**：「分組」R² 衡量曲線是否抓到各流量下的典型值（多在 0.8 以上）；「觀測」R² 衡量能否解釋每一個 15 分鐘時段，
+  數值接近 0 甚至略為負值，代表**單看流量無法判斷某個時段是否正在塞車**（同樣的流量可能暢通，也可能是塞車中的低速通過）。
+  這正是 BPR 的限制（L4），也是下一節改用排隊模型的原因。
 - 最嚴重瓶頸 01F0956N 在壅塞時通過量明顯下降（容量下降），點會集中在 v/c 不高、t/t0 卻很高的位置，這是 BPR 的已知限制。
   因此下一節改用**點排隊模型**描述這個瓶頸。
 """)
@@ -317,6 +437,8 @@ BPR 只用流量解釋車速，但 {p["head_gantry"]} 的壅塞是**排隊**：�
 def page_users() -> None:
     st.title("RQ2　用路人結構與分配正義")
     rq_banner(2)
+    terms("短程／中程／長途", "OD（起訖對）", "車公里", "受益–貢獻比", "K-Prototypes", "K-Means", "Gower 距離",
+          "Silhouette 係數", "ARI（調整蘭德指數）")
     if missing("group_burden", "cluster_summary", "od_profiles"):
         return
     burden = read_parquet("group_burden")
@@ -344,6 +466,10 @@ def page_users() -> None:
 - **為什麼還要資料驅動分群**：規則分群只看長度；K-Prototypes 同時考慮旅次長度、出發時刻、廊道使用里程（數值）
   與車種、平日／假日（類別），能找出「上午短程局部」這類結合時間與空間的族群。
 - 群集名稱由群中心自動命名，括號內為該群旅次落在平日尖峰的比例。
+- **為什麼兩種分群的結論不同**：依長度切分時，短程旅次的受益–貢獻比 < 1，因為短程旅次的通行費本來就不到 24 元，
+  能扣抵的金額少於長途旅次。資料驅動分群的「局部」族群則是「在廊道內短距離進出、很少通過瓶頸門架」的旅次，
+  它們享有補貼，卻只造成很少的瓶頸車公里，所以比值 > 1。兩者合起來的意涵是：**補貼與壅塞是否相稱，取決於旅次有沒有通過瓶頸，
+  而不只是旅次長短**，這也是 RQ5 用「時段 × 路段」而非只看長度來設計費率的理由。
 """)
         prof = pd.DataFrame(summ["clusters"])
         st.markdown("**群集輪廓**")
@@ -360,6 +486,8 @@ def page_users() -> None:
         guide("""
 - **左圖**：橫軸是群數 k，縱軸是 Silhouette 係數（以 Gower 距離計算，可同時處理數值與類別特徵；越高代表群內越像、群間越分開）。
   選擇規則：在 Silhouette 與最佳值相差不到 0.01 的 k 中，取成本曲線的「手肘」，避免只為了微小差距選太少群。
+- **Silhouette 約 0.2** 代表各群之間有相當程度的重疊：旅次型態是連續變化的，分群是「方便比較的簡化」，
+  不是界線分明的不同人群。縱軸只顯示 0.19–0.21 的範圍，各 k 之間的差距其實很小。
 - **右側 ARI**（調整蘭德指數）比較資料驅動分群與「依長度切分」的規則分群；數值偏低代表資料中的旅次型態不只由長度決定，
   時間與空間使用方式也很重要。
 """, "如何解讀群數選擇與 ARI")
@@ -391,6 +519,8 @@ def show_burden_table(b: pd.DataFrame) -> None:
 def page_forecast() -> None:
     st.title("RQ3　AI 車流預測與歸因")
     rq_banner(3)
+    terms("預測時距", "LightGBM", "決策樹", "基準模型（baseline）", "時間切分", "RMSE（均方根誤差）", "MAE（平均絕對誤差）",
+          "sMAPE（對稱平均百分比誤差）", "SHAP", "Gain（增益）", "PCU（小客車當量）")
     if missing("forecast_eval", "forecast_metrics", "forecast_importance"):
         return
     met = read_json("forecast_metrics")
@@ -398,19 +528,20 @@ def page_forecast() -> None:
     targets = {"pcu": "PCU 流量（每 5 分鐘）", "speed_median": "中位數車速（km/h）"}
     c1, c2 = st.columns(2)
     var = c1.radio("預測目標", list(targets), format_func=targets.get, horizontal=True)
-    h = c2.radio("預測時距", CFG["forecast"]["horizons_min"], format_func=lambda x: f"t+{x} 分鐘", horizontal=True)
+    h = c2.radio("預測時距（提前多久預測）", CFG["forecast"]["horizons_min"], format_func=lambda x: f"t+{x} 分鐘", horizontal=True,
+                 help="在時刻 t，只用 t 以前的資料，預測 t 之後幾分鐘的值。時距越長，越難預測")
 
     vs = pd.DataFrame(met["vs_baseline"])
     vs = vs[(vs.target == var) & (vs.horizon_min == h)]
+    model_zh = {"lightgbm": "LightGBM", "naive": "Naive（t 時值）", "hist_mean": "歷史同時段平均",
+                "seasonal_naive": "季節性 naive（上週同時）"}
     cols = st.columns(len(vs))
     subset_zh = {"all": "全部時段", "peak": "尖峰", "offpeak": "離峰", "bottleneck_peak": "瓶頸門架尖峰"}
     for col, (_, r) in zip(cols, vs.iterrows()):
         col.metric(f"{subset_zh.get(r.subset, r.subset)} RMSE", f"{r.lightgbm_rmse:.2f}",
-                   delta=f"{-r.improvement:+.1%} vs {r.best_baseline}", delta_color="inverse")
-    m = pd.DataFrame(met["metrics"])
-    m = m[(m.target == var) & (m.horizon_min == h) & (m.subset != "train_cv")]
-    model_zh = {"lightgbm": "LightGBM", "naive": "Naive（t 時值）", "hist_mean": "歷史同時段平均",
-                "seasonal_naive": "季節性 naive（上週同時）"}
+                   delta=f"{-r.improvement:+.1%} vs {model_zh.get(r.best_baseline, r.best_baseline)}", delta_color="inverse")
+    m_all = pd.DataFrame(met["metrics"])
+    m = m_all[(m_all.target == var) & (m_all.horizon_min == h) & (m_all.subset != "train_cv")]
     tbl = m.assign(model=m.model.map(model_zh), subset=m.subset.map(subset_zh)).pivot_table(
         index="model", columns="subset", values=["rmse", "mae", "smape"])
     st.dataframe(tbl.style.format("{:.3f}"), width="stretch")
@@ -422,6 +553,7 @@ def page_forecast() -> None:
   特徵只用預測時點以前的資訊。
 - **看法**：交通有很強的慣性，Naive 本身就很難打敗；LightGBM 若在「瓶頸門架尖峰」也勝出，代表它掌握了壅塞形成與消散的轉折。
 """, "如何解讀預測指標")
+    guide(horizon_note(m_all, var, met["split"]["test_start"]), "為什麼切換預測時距，各模型的誤差變化不同？")
 
     e = ev[(ev.target == var) & (ev.horizon_min == h)]
     c1, c2 = st.columns(2)
@@ -463,7 +595,9 @@ def page_forecast() -> None:
 - 只取「事件正在發生」的時段，計算該事件特徵的 SHAP 值。**帶正負號的平均**告訴我們方向：負值代表模型在事件發生時
   把流量（或車速）往下調。單位與預測目標相同（PCU／5 分鐘或 km/h）。
 - 最右欄是同一批時段中「近期車流」特徵的貢獻，作為量級對照。
-- **看法**：降雨時流量與車速都被調低；事故的貢獻接近 0，通常是因為事故的影響在幾分鐘內就反映在近期車流裡了。
+- **看法**：降雨與施工時，模型都把流量與車速往下調。事故的平均 SHAP 反而是小的正值、量級遠小於近期車流：
+  事故多發生在車多的時段（車多 → 容易發生事故，而不是事故 → 車多），而且事故造成的減速在幾分鐘內就反映在近期車流特徵裡，
+  模型不需要再靠事故旗標修正。這再次說明 SHAP 是**關聯**而不是因果。
 """, "如何解讀事件發生時的影響")
     imp = read_parquet("forecast_importance")
     imp = imp[(imp.target == var) & (imp.horizon_min == h)].nlargest(15, "mean_abs_shap")
@@ -473,12 +607,47 @@ def page_forecast() -> None:
         .style.format({"平均 |SHAP|": "{:.3f}", "Gain 占比": "{:.1%}"}), width="stretch", hide_index=True)
 
 
+def horizon_note(m_all: pd.DataFrame, var: str, test_start: str) -> str:
+    """說明預測時距對各模型誤差的影響（數字取自 forecast_metrics，全部時段）。"""
+    a = m_all[(m_all.target == var) & (m_all.subset == "all")].pivot_table(index="model", columns="horizon_min",
+                                                                            values=["rmse", "n"])
+    hs = sorted(a["rmse"].columns)
+    unit = "PCU／5 分鐘" if var == "pcu" else "km/h"
+
+    def seq(model: str) -> str:
+        return " → ".join(f"{a.loc[model, ('rmse', x)]:.2f}" for x in hs)
+
+    n = [int(a.loc["lightgbm", ("n", x)]) for x in hs]
+    return f"""
+**預測時距改變的是「要預測的時刻」**：t+{hs[0]} 是在時刻 t 預測 {hs[0]} 分鐘後，t+{hs[-1]} 是預測 {hs[-1]} 分鐘後。
+四個模型預測的是同一個目標時刻，但各自「拿來預測的資訊」不同，所以受時距影響的程度也不同
+（以下為全部時段的 RMSE，單位 {unit}，依 t+{' → t+'.join(map(str, hs))} 排列）：
+
+| 模型 | 拿什麼來預測 | 受時距影響？ | RMSE |
+|---|---|---|---|
+| Naive | 時刻 t（現在）的值 | **大**：現在和目標時刻相隔越久，差異越大 | {seq('naive')} |
+| LightGBM | 時刻 t 以前的所有特徵（每個時距各訓練一個模型） | **有**：資訊和目標時刻相隔越久越難預測 | {seq('lightgbm')} |
+| 季節性 naive | 目標時刻的「上週同一時刻」值 | **理論上沒有**：不用到 t 的資訊 | {seq('seasonal_naive')} |
+| 歷史同時段平均 | 目標時刻在訓練期間的同日型平均 | **理論上沒有** | {seq('hist_mean')} |
+
+後兩個模型的誤差只差一點點，原因是**評估樣本略有不同**：測試期間是以「做預測的時刻 t」從
+{test_start[:16]} 起算，目標時刻 = t + 時距，所以 t+{hs[-1]} 的目標時刻整體比 t+{hs[0]} 晚
+{hs[-1] - hs[0]} 分鐘，測試期最開頭那 {hs[-1] - hs[0]} 分鐘不在 t+{hs[-1]} 的評估範圍內（評估筆數 {n[0]:,} → {n[-1]:,}）。
+離峰時段的評估樣本完全相同，兩個時距下這兩個模型的誤差也完全相同，可在上表切換時距確認。
+
+**看法**：Naive 退步最快，所以時距較長時，「最佳基準模型」可能從 Naive 換成歷史同時段平均（例如流量 t+30），上方卡片的比較對象會跟著改變。
+LightGBM 在兩個時距都優於所有基準模型。
+"""
+
+
 # ---------------------------------------------------------------------------
 # 頁面 4：價格彈性實證（RQ4）
 # ---------------------------------------------------------------------------
 def page_elasticity() -> None:
     st.title("RQ4　價格彈性實證")
     rq_banner(4)
+    terms("價格彈性", "一般化成本", "時間價值", "OD（起訖對）", "DID（差異中的差異）", "95% 信賴區間（CI）", "p 值",
+          "隨機化推論", "劑量反應", "肩峰")
     est = read_json("elasticity_estimates")
     if not est or "pooled" not in est:
         st.warning("尚未產生多事件彈性估計。請依序執行 00 --did-extension、01 --did-extension、05。")
@@ -578,7 +747,7 @@ def page_elasticity() -> None:
   且長途旅次（通行費較高）的反應應該比短程大。
 - **結果**：比值從凌晨 3 時起就一路平滑下降，05:00 前後沒有明顯的跳動；長途旅次在 05:15 之後的比值反而更高。
   也就是說，連假用路人**沒有明顯為了夜間免費而集中在 05:00 前出發**（連假凌晨車多，是為了避開白天壅塞的長期習慣）。
-- **對 RQ5 的意涵**：政策實驗室假設尖峰減少的旅次有一半「轉移至肩峰」；這裡的證據顯示純粹因價格而移轉出發時間的反應可能不大，
+- **對 RQ5 的意涵**：政策實驗室假設尖峰減少的旅次有一半「轉移至肩峰」（改在尖峰前、後各 {_SH} 分鐘內出發）；這裡的證據顯示純粹因價格而移轉出發時間的反應可能不大，
   因此 RQ5 的敏感度分析把轉移比例調為 0.5 倍與 1.5 倍。在瓶頸排隊模型下，轉移到肩峰的車流會讓下午的排隊更早開始，
   所以**轉移比例越低、尖峰延滯節省反而越多**；若改用 BPR，延滯節省則幾乎不受轉移比例影響。
 - 使用 {len(est['bunching']['free_days'])} 個週末型連假日、{est['bunching']['n_weekends']} 個一般週末。
@@ -591,35 +760,40 @@ def page_elasticity() -> None:
 def page_lab() -> None:
     st.title("RQ5　以價制量政策實驗室")
     rq_banner(5)
+    terms("一般化成本", "時間價值", "價格彈性", "固定彈性需求模型", "肩峰", "誘發需求", "車·時／PCU·時", "BPR 模型",
+          "點排隊模型", "替代可及性", "受困通勤族負擔（CCB）", "敏感度分析")
     if missing("sim_cells", "speed_flow_params"):
         return
     m, sd = sim_module()
-    tw = CFG["time_windows"]
+    vc_zh = {"small": "小型車", "large": "大型車", "trailer": "聯結車"}
+    defaults = lab_defaults(bool(sd.queues), list(vc_zh))
+    for k, v in defaults.items():
+        st.session_state.setdefault(k, v)
     with st.sidebar:
+        st.button("↺ 全部重設為現行政策", on_click=reset_lab, args=(defaults,), width="stretch",
+                  help="把下方所有政策與行為參數恢復成現行政策與預設值")
         st.header("政策參數")
-        free_km = st.slider("每日免費里程（km）", 0.0, 20.0, float(CFG["pricing_baseline"]["free_km"]), 1.0,
+        free_km = st.slider("每日免費里程（km）", 0.0, 20.0, step=1.0, key="lab_free_km",
                             help="現行為 20 km；調為 0 即取消免費里程")
-        peak_mult = st.slider("尖峰費率倍數", 1.0, 2.0, 1.0, 0.1, help="尖峰時段每公里費率乘上此倍數")
-        off_disc = st.slider("離峰費率折扣", 0.5, 1.0, 1.0, 0.05, help="非尖峰時段每公里費率乘上此值（1 = 不打折）")
+        peak_mult = st.slider("尖峰費率倍數", 1.0, 2.0, step=0.1, key="lab_peak_mult", help="尖峰時段每公里費率乘上此倍數")
+        off_disc = st.slider("離峰費率折扣", 0.5, 1.0, step=0.05, key="lab_off_disc",
+                             help="非尖峰時段每公里費率乘上此值（1 = 不打折）")
         with st.expander("尖峰時段"):
-            am = st.slider("早尖峰", value=(_t(tw["morning_peak"][0]), _t(tw["morning_peak"][1])),
-                           min_value=_t("05:00"), max_value=_t("12:00"), step=pd.Timedelta(minutes=15).to_pytimedelta(),
-                           format="HH:mm")
-            pm = st.slider("晚尖峰", value=(_t(tw["evening_peak"][0]), _t(tw["evening_peak"][1])),
-                           min_value=_t("14:00"), max_value=_t("22:00"), step=pd.Timedelta(minutes=15).to_pytimedelta(),
-                           format="HH:mm")
-        vc_zh = {"small": "小型車", "large": "大型車", "trailer": "聯結車"}
-        classes = st.multiselect("適用車種", list(vc_zh), default=list(vc_zh), format_func=vc_zh.get)
+            am = st.slider("早尖峰", min_value=_t("05:00"), max_value=_t("12:00"),
+                           step=pd.Timedelta(minutes=15).to_pytimedelta(), format="HH:mm", key="lab_am")
+            pm = st.slider("晚尖峰", min_value=_t("14:00"), max_value=_t("22:00"),
+                           step=pd.Timedelta(minutes=15).to_pytimedelta(), format="HH:mm", key="lab_pm")
+        classes = st.multiselect("適用車種", list(vc_zh), format_func=vc_zh.get, key="lab_classes")
         st.header("行為參數")
-        el_scale = st.slider("價格彈性倍數", 0.5, 1.5, 1.0, 0.1, help="1.0 = config 的文獻彈性；RQ4 的實證可作為校準參考")
-        vot_scale = st.slider("時間價值倍數", 0.7, 1.3, 1.0, 0.1,
+        el_scale = st.slider("價格彈性倍數", 0.5, 1.5, step=0.1, key="lab_el_scale",
+                             help="1.0 = 各族群的預設彈性（依文獻範圍設定，見「研究方法與限制」的參數表）；RQ4 的實證界定彈性幅度約在 0 至 1.0")
+        vot_scale = st.slider("時間價值倍數", 0.7, 1.3, step=0.1, key="lab_vot_scale",
                               help=f"1.0 = 小客車 {CFG['generalized_cost']['value_of_time_ntd_per_hr']['small']} 元/車·時")
         with st.expander("各族群彈性"):
-            overrides = tuple((k, st.slider(k, -1.5, 0.0, float(v), 0.05))
-                              for k, v in CFG["elasticity"]["by_segment"].items())
+            overrides = tuple((k, st.slider(EL_SEG_ZH.get(k, k), -1.5, 0.0, step=0.05, key=f"lab_el_{k}"))
+                              for k in CFG["elasticity"]["by_segment"])
         st.header("模型設定")
-        use_queue = st.radio("瓶頸延滯模型", ["點排隊模型", "BPR 曲線"], index=0 if sd.queues else 1,
-                             disabled=not sd.queues,
+        use_queue = st.radio("瓶頸延滯模型", ["點排隊模型", "BPR 曲線"], key="lab_queue", disabled=not sd.queues,
                              help="點排隊模型描述瓶頸排隊的累積與消散（RQ1 驗證）；BPR 為原本的速度–流量曲線") == "點排隊模型"
     params = dict(free_km_threshold=free_km, peak_multiplier=peak_mult, offpeak_discount=off_disc,
                   peak_windows=((am[0].strftime("%H:%M"), am[1].strftime("%H:%M")),
@@ -642,7 +816,7 @@ def page_lab() -> None:
 **模擬邏輯**（模組 07）：
 1. 依新的費率計算每一類旅次（OD × 時段 × 車種）的**一般化成本** GC = 通行費 + 油耗成本 × 里程 + 時間價值 × 旅行時間。
 2. 以固定彈性需求模型 Q₁ = Q₀ × (GC₁ / GC₀)^ε 計算旅次量變化；ε 依族群不同（短程通勤、有無大眾運輸替代、長途、貨運）。
-3. 尖峰減少的旅次依比例分配到「轉移至肩峰」「改搭大眾運輸或改道」「取消旅次」。
+3. 尖峰減少的旅次依比例分配到「轉移至肩峰」（改在尖峰前、後各 {_SH} 分鐘內出發，仍走國道）「改搭大眾運輸或改道」「取消旅次」。
 4. 各門架、每 15 分鐘的流量變化以 RQ1 的 BPR 曲線換算成車速變化；最嚴重瓶頸（新竹交流道北上）改用 RQ1 的
    **點排隊模型**：把每個平日的到達量乘上需求變化比例，逐 5 分鐘重算排隊長度與每車延滯。再計算延滯、CO₂ 與收入。
 
@@ -669,7 +843,7 @@ def page_lab() -> None:
                                      (params["peak_windows"][1][0], params["peak_windows"][1][1])]))
     with c2:
         st.markdown("**減少的尖峰旅次去向**")
-        flow = pd.DataFrame({"去向": ["轉移至肩峰", "改搭大眾運輸", "改走平面道路", "取消旅次", "離峰誘發（新增）"],
+        flow = pd.DataFrame({"去向": [f"轉移至肩峰（尖峰前後 {_SH} 分鐘）", "改搭大眾運輸", "改走平面道路", "取消旅次", "離峰誘發（新增）"],
                              "每平日旅次": [s["shifted"], s["to_transit"], s["to_surface"], s["cancelled"], s["induced"]]})
         st.dataframe(flow.style.format({"每平日旅次": "{:,.0f}"}), hide_index=True, width="stretch")
         st.markdown("**減碳拆解（公噸 CO₂／平日）**")
@@ -694,17 +868,17 @@ def page_lab() -> None:
                                          (params["peak_windows"][1][0], params["peak_windows"][1][1])]))
         guide("""
 - 灰色虛線是現行政策下、平日各 5 分鐘的平均排隊車輛數（由 RQ1 的排隊模型反推），藍線是新政策下重新模擬的排隊。
-- 排隊會「累積」：下午到達量只要稍微超過疏解能力，排隊就一路變長到晚上才消散。因此**肩峰（尖峰前）的車流也很重要**：
+- 排隊會「累積」：下午到達量只要稍微超過疏解能力，排隊就一路變長到晚上才消散。因此**肩峰（尖峰開始前）的車流也很重要**：
   離峰打折若把車流吸引到 15:00–16:30，這段時間本來就已經在排隊，排隊會更早開始、帶進尖峰，反而更塞。
 - 模擬假設瓶頸疏解率在原本有排隊的時段維持觀測值（容量下降後的水準），不假設政策能恢復容量，屬於保守估計；
   但點排隊假設到達量的小幅減少會一對一地縮短排隊，且沒有考慮「國道變順後，原本走平面道路的車回流」的誘發需求，實際效果可能較小。
   可在左側「瓶頸延滯模型」切換為 BPR 比較兩者，真實效果可視為介於兩者之間。
 """, "如何解讀瓶頸排隊")
 
-    guide("""
+    guide(f"""
 - **左圖**：所選門架在平日各 15 分鐘的平均車速，灰色虛線是現行政策，藍色實線是新政策；淺灰色底是尖峰收費時段。
   兩線之間的差距就是政策帶來的車速改善（或惡化）。可切換門架比較上下游。
-- **右上表**：尖峰減少的旅次去了哪裡。「轉移至肩峰」的旅次仍在國道上，只是換了時間；「離峰誘發」是離峰打折吸引的新旅次。
+- **右上表**：尖峰減少的旅次去了哪裡。「轉移至肩峰」的旅次仍在國道上，只是改在尖峰前、後各 {_SH} 分鐘內出發；「離峰誘發」是離峰打折吸引的新旅次。
 - **右下表**：CO₂ 變化的來源。廊道內車速改善與旅次減少會減碳，但改走平面道路的車輛（車速低、路線較繞）會增加排放。
 """, "如何解讀車速剖面與去向表")
 
@@ -782,6 +956,26 @@ def page_lab() -> None:
 """, "如何解讀敏感度分析")
 
 
+EL_SEG_ZH = {"short_commute_no_transit": "短程（<20 km）無替代運具", "short_commute_with_transit": "短程（<20 km）有替代運具",
+             "medium_commute": "中程（20–50 km）", "long_distance": "長途（>50 km）", "freight": "重型貨運"}
+
+
+def lab_defaults(has_queue: bool, classes: list[str]) -> dict[str, Any]:
+    """政策實驗室各控制項的預設值（= 現行政策）；鍵為 session_state 的 widget key。"""
+    tw = CFG["time_windows"]
+    return {"lab_free_km": float(CFG["pricing_baseline"]["free_km"]), "lab_peak_mult": 1.0, "lab_off_disc": 1.0,
+            "lab_am": (_t(tw["morning_peak"][0]), _t(tw["morning_peak"][1])),
+            "lab_pm": (_t(tw["evening_peak"][0]), _t(tw["evening_peak"][1])),
+            "lab_classes": classes, "lab_el_scale": 1.0, "lab_vot_scale": 1.0,
+            "lab_queue": "點排隊模型" if has_queue else "BPR 曲線",
+            **{f"lab_el_{k}": float(v) for k, v in CFG["elasticity"]["by_segment"].items()}}
+
+
+def reset_lab(defaults: dict[str, Any]) -> None:
+    for k, v in defaults.items():
+        st.session_state[k] = v
+
+
 def _t(hhmm: str) -> Any:
     return pd.Timestamp(f"2000-01-01 {hhmm}").to_pydatetime().time()
 
@@ -791,6 +985,8 @@ def _t(hhmm: str) -> Any:
 # ---------------------------------------------------------------------------
 def page_method() -> None:
     st.title("研究方法與限制")
+    terms("BPR 模型", "點排隊模型", "肩峰", "K-Prototypes", "LightGBM", "SHAP", "DID（差異中的差異）", "隨機化推論",
+          "固定彈性需求模型", "PCU（小客車當量）")
     st.markdown("""
 **資料處理流程**（單向資料流）：00 資料擷取 → 01 清洗與特徵工程 → 02 瓶頸診斷、03 用路人分群、04 車流預測、
 05 彈性實證、06 替代可及性 → 07 政策模擬 → 本儀表板
@@ -805,12 +1001,32 @@ def page_method() -> None:
 | 06 | 交流道緩衝區內的客運路線與鐵路車站，建立替代可及性指數 | RQ5 |
 | 07 | 一般化成本 × 固定彈性需求、增量 BPR 車速（瓶頸改用點排隊模型逐日模擬）、減碳、收入與受困通勤族負擔 | RQ5 |
 """)
+    st.subheader("模型參數與假設一覽")
+    st.markdown("政策模擬（RQ5）用到的每一個參數、它的依據，以及不確定性如何處理。標示「本研究假設」者沒有直接的本土實證來源。")
+    gc, el, pb = CFG["generalized_cost"], CFG["elasticity"], CFG["pricing_baseline"]
+    bs, rs = el["by_segment"], el["response_split"]
+    st.markdown(f"""
+| 參數 | 數值 | 依據 | 不確定性處理 |
+|---|---|---|---|
+| 通行費率 | 小型車 {pb['rates']['small']['standard']} 元/km（200 km 以上 {pb['rates']['small']['long']}）、每日 {pb['free_km']:.0f} km 免費 | 高速公路局通行費徵收計畫 | 法定值 |
+| 時間價值（小客車） | {gc['value_of_time_ntd_per_hr']['small']} 元/車·時 | 主計總處平均時薪 × 運研所 60% 比例 × 交通部平均乘載 1.7 人 | 敏感度 ±30% |
+| 時間價值（大型車、聯結車） | {gc['value_of_time_ntd_per_hr']['large']} 元/車·時 | 同上，乘載 1.1 人，未計貨物時間價值 | 敏感度 ±30% |
+| 油耗成本（小客車） | {gc['fuel_cost_ntd_per_km']['small']} 元/km | 中油 95 無鉛油價 × Barth 曲線換算的油耗 | 只影響一般化成本的基數（政策只改變通行費），影響小 |
+| 油耗成本（大型車／聯結車） | {gc['fuel_cost_ntd_per_km']['large']}／{gc['fuel_cost_ntd_per_km']['trailer']} 元/km | **本研究假設** | 貨運彈性低，對結果影響小 |
+| 價格彈性 | 短程無替代 {bs['short_commute_no_transit']}、短程有替代 {bs['short_commute_with_transit']}、中程 {bs['medium_commute']}、長途 {bs['long_distance']}、貨運 {bs['freight']} | 國外收費道路實證：短期約 −0.2 至 −0.8（Matas & Raymond 2003；Odeck & Bråthen 2008 短期平均 −0.45）。各族群取值為**本研究依替代運具有無設定的假設**，貨運取較低值 | RQ4 實證界定幅度約 0–1.0；敏感度 ×0.5／×1.5 |
+| 尖峰減少旅次的去向 | 轉移至肩峰（尖峰前後各 {_SH} 分鐘）{rs['shift_to_shoulder']:.0%}、改搭或改道 {rs['mode_or_route_switch']:.0%}、取消 {rs['cancel']:.0%} | **本研究假設** | RQ4 的 05:00 斷點未見明顯的提前出發；敏感度 ×0.5／×1.5 |
+| 「有替代運具」門檻 | 可及性 ≥ {el['transit_access_threshold']} | **本研究假設**（交流道 {CFG['accessibility']['buffer_km']:.0f} km 內的客運、鐵路站） | 限制 L5 |
+| 小客車當量（PCU） | 大型車 2、聯結車 3 | 交通工程常用值（**本研究假設**，未依本路段校估） | 只影響流量換算 |
+| 排放係數（小客車） | 車速–排放曲線 | Barth & Boriboonsomsin（2008）美國實測曲線 | 絕對值可能偏高，情境間比較較可靠（L9） |
+| 排放係數（大型車／聯結車） | 依車速分級 | **本研究假設** | 限制 L9 |
+| 瓶頸延滯 | BPR 曲線；最嚴重瓶頸用點排隊模型 | 本研究以門架資料擬合與驗證（RQ1） | 儀表板可切換兩種模型比較 |
+""")
     st.subheader("研究限制")
     st.markdown("""
 - **L1**：20 km 優惠是每車每日累計，但 ETC 旅次資料沒有車輛識別碼，只能以單趟近似（來回各 15 km 的通勤者實際要付 10 km）。
 - **L2**：旅次軌跡只記錄國道內的路徑，起訖點是交流道，不是真實的出發地與目的地。
 - **L3**：價格彈性具不確定性，以敏感度分析與 RQ4 的實證區間交叉檢驗。
-- **L4（已部分突破）**：路段層級的 BPR 曲線無法描述排隊。資料顯示 01F0956N 的壅塞不是下游回堵，而是局部的主動瓶頸（國 3 經新竹系統匯入、交流道交織）：壅塞時通過量約 3,300 PCU/時，即「容量下降」。本研究因此對這個瓶頸建立**點排隊模型**（Newell 累積曲線），以路段車速推算的每車延滯經 ETC 實測旅行時間驗證（相關係數約 0.97），模擬器改以排隊模型計算該瓶頸的延滯。仍存在的限制：(1) 點排隊不描述排隊在空間上的延伸與對上游交流道的影響；(2) 疏解率在原有排隊時段固定為觀測值，不模擬容量下降能否因需求減少而避免；(3) 其餘門架仍使用 BPR。
+- **L4（已部分突破）**：路段層級的 BPR 曲線無法描述排隊。資料顯示 01F0956N 的壅塞不是下游回堵，而是局部的主動瓶頸：位在新竹交流道（約 94K）一帶，上游經新竹系統匯入的國 3 車流與科學園區交流道的車流，在此與新竹交流道上匝道車流匯合，並往竹北出口交織：壅塞時通過量約 3,300 PCU/時，即「容量下降」。本研究因此對這個瓶頸建立**點排隊模型**（Newell 累積曲線），以路段車速推算的每車延滯經 ETC 實測旅行時間驗證（相關係數約 0.97），模擬器改以排隊模型計算該瓶頸的延滯。仍存在的限制：(1) 點排隊不描述排隊在空間上的延伸與對上游交流道的影響；(2) 疏解率在原有排隊時段固定為觀測值，不模擬容量下降能否因需求減少而避免；(3) 其餘門架仍使用 BPR。
 - **L5**：替代可及性沒有納入班距、票價與轉乘時間。
 - **L6**：氣象測站只代表測站附近的天候。
 - **L7**：交流道位置是由門架座標推估的。
@@ -833,6 +1049,11 @@ def page_method() -> None:
 - **M06A ÷ M03A**：同一門架，用「旅次軌跡」數出的通過車次，除以門架「車流量統計」的車次。接近 1 代表兩份資料一致，
   旅次軌跡沒有大量遺漏，可以放心用來推估各族群的車流。
 - **完整率**：研究期間每個門架、每 5 分鐘應有的紀錄中，實際有資料的比例。
+- **下載完整性**：研究期間 91 天的 M03A、M05A、M08A 與 274 天的 M06A（含 RQ4 擴充樣本）全部下載完成、檔案數完整；
+  只有 2026-11-19、11-20 兩天的路況事件快照缺約 14%，可能漏記少數短暫事件。
+- **01F0956N 的比值為 1.03**：最嚴重瓶頸門架的車流量統計（M03A）全天都比旅次軌跡少 2–5%，下午壅塞時差距略大，
+  可能是該門架的車流偵測有少量漏計。因此 RQ1 的「疏解率約 3,360 PCU/時」可能略為低估；排隊模型以「相對變化」計算政策效果，
+  到達量與疏解量用同一份資料，比例誤差會互相抵銷，對模擬結果的影響很小。
 """, "如何解讀資料品質")
 
 
@@ -884,6 +1105,39 @@ def page_sources() -> None:
 - **車速–排放曲線**：Barth, M., & Boriboonsomsin, K. (2008). Real-World Carbon Dioxide Impacts of Traffic Congestion.
   *Transportation Research Record*, 2058, 163–171. [doi:10.3141/2058-20](https://doi.org/10.3141/2058-20)
 - **速度–流量函數**：Bureau of Public Roads (1964). *Traffic Assignment Manual*. U.S. Department of Commerce.（BPR 函數）
+""")
+    st.subheader("價格彈性文獻（RQ4、RQ5 預設彈性的範圍）")
+    st.markdown("""
+- Matas, A., & Raymond, J.-L. (2003). Demand elasticity on tolled motorways. *Journal of Transportation and Statistics*, 6(2/3), 91–108.
+  西班牙收費高速公路的通行費彈性介於 −0.21 至 −0.83，差異主要來自替代道路的品質與路段長度。
+  [工作論文摘要（EconPapers）](https://econpapers.repec.org/RePEc:uab:wprdea:wp0203)
+- Odeck, J., & Bråthen, S. (2008). Travel demand elasticities and users attitudes: A case study of Norwegian toll projects.
+  *Transportation Research Part A*, 42(1), 77–94. 挪威 19 個收費道路計畫，短期平均彈性 −0.45、長期 −0.82。
+  [doi:10.1016/j.tra.2007.06.013](https://doi.org/10.1016/j.tra.2007.06.013)
+- Litman, T. *Understanding Transport Demands and Elasticities*. Victoria Transport Policy Institute.
+  [PDF](https://www.vtpi.org/elasticities.pdf)（交通價格彈性的綜合整理）
+- Conley, T. G., & Taber, C. R. (2011). Inference with "Difference in Differences" with a small number of policy changes.
+  *Review of Economics and Statistics*, 93(1), 113–125. [doi:10.1162/REST_a_00049](https://doi.org/10.1162/REST_a_00049)
+  （政策事件很少時，以未受處理的單位建構推論分布；RQ4 隨機化推論的依據）
+""")
+    st.subheader("方法文獻")
+    st.markdown("""
+- **排隊與累積曲線**：Newell, G. F. (1993). A simplified theory of kinematic waves in highway traffic, part I: General theory.
+  *Transportation Research Part B*, 27(4), 281–287. [doi:10.1016/0191-2615(93)90038-C](https://doi.org/10.1016/0191-2615(93)90038-C)
+- **瓶頸容量下降與斜座標累積曲線**：Cassidy, M. J., & Bertini, R. L. (1999). Some traffic features at freeway bottlenecks.
+  *Transportation Research Part B*, 33(1), 25–42. [doi:10.1016/S0191-2615(98)00023-X](https://doi.org/10.1016/S0191-2615(98)00023-X)
+- **K-Prototypes 分群**：Huang, Z. (1998). Extensions to the k-means algorithm for clustering large data sets with categorical values.
+  *Data Mining and Knowledge Discovery*, 2, 283–304. [doi:10.1023/A:1009769707641](https://doi.org/10.1023/A:1009769707641)
+- **Gower 距離**：Gower, J. C. (1971). A general coefficient of similarity and some of its properties. *Biometrics*, 27(4), 857–871.
+  [doi:10.2307/2528823](https://doi.org/10.2307/2528823)
+- **Silhouette 係數**：Rousseeuw, P. J. (1987). Silhouettes: A graphical aid to the interpretation and validation of cluster analysis.
+  *Journal of Computational and Applied Mathematics*, 20, 53–65. [doi:10.1016/0377-0427(87)90125-7](https://doi.org/10.1016/0377-0427(87)90125-7)
+- **調整蘭德指數（ARI）**：Hubert, L., & Arabie, P. (1985). Comparing partitions. *Journal of Classification*, 2, 193–218.
+  [doi:10.1007/BF01908075](https://doi.org/10.1007/BF01908075)
+- **LightGBM**：Ke, G., et al. (2017). LightGBM: A highly efficient gradient boosting decision tree. *NeurIPS 30*.
+  [論文頁面](https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree)
+- **SHAP**：Lundberg, S. M., & Lee, S.-I. (2017). A unified approach to interpreting model predictions. *NeurIPS 30*.
+  [論文頁面](https://papers.nips.cc/paper/7062-a-unified-approach-to-interpreting-model-predictions)
 """)
 
 
