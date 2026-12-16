@@ -63,3 +63,19 @@ def test_peak_pricing_conserves_trips(sim) -> None:
     assert lost > 0
     assert s["shifted"] + s["to_transit"] + s["to_surface"] + s["cancelled"] == pytest.approx(lost, rel=1e-9)
     assert s["induced"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_queue_model_baseline_and_direction(sim) -> None:
+    """排隊模型：現行政策下排隊不變；需求全面減少時排隊延滯下降。"""
+    m, sd = sim
+    if not sd.queues:
+        pytest.skip("尚未產生排隊模型輸入（請先執行 src/02_bottleneck_diagnosis.py）")
+    qd = sd.queues[0]
+    base = m.run_queue(qd, np.ones(m.N_BINS))
+    np.testing.assert_allclose(base["Q1"], qd.Q, atol=1e-6)
+    np.testing.assert_allclose(base["D1"], qd.D, atol=1e-6)
+    less = m.run_queue(qd, np.full(m.N_BINS, 0.98))
+    assert less["Q1"].sum() < qd.Q.sum()
+    assert (less["Q1"] >= 0).all()
+    r = m.simulate(m.PolicyParams.from_config(sd.cfg, free_km_threshold=0.0), sd)
+    assert r["summary"]["queue_delay_saving_pcu_hr"] > 0

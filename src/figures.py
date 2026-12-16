@@ -333,3 +333,60 @@ def bunching_fig(b: pd.DataFrame) -> go.Figure:
                       xaxis=dict(title="出發時間（15 分鐘）"), yaxis=dict(title="連假 ÷ 一般週末（06:00 後 = 1）"),
                       height=440, legend=dict(orientation="h", y=-0.2))
     return fig
+
+
+def queue_validation_fig(v: pd.DataFrame) -> go.Figure:
+    """排隊模型的延滯驗證：M06A 小客車旅行時間的延滯 vs 路段車速推算的延滯（平日各時段平均，單一軸）。"""
+    d = v.assign(t=v.bin15 * 15).groupby("t")[["m06a_delay_min", "section_delay_min"]].mean().reset_index()
+    times = _tod_label(d.t)
+    fig = go.Figure()
+    for col, name, color, dash in (("m06a_delay_min", "ETC 實測（M06A 小客車）", SERIES[0], None),
+                                   ("section_delay_min", "路段車速推算（排隊模型使用）", SERIES[1], "dash")):
+        fig.add_trace(go.Scatter(x=times, y=d[col], name=name, mode="lines", line=dict(color=color, width=2, dash=dash),
+                                 hovertemplate="%{x}　%{y:.2f} 分鐘<extra>" + name + "</extra>"))
+    fig.update_layout(title="每車延滯：ETC 實測 vs 路段車速推算（平日平均）", yaxis=dict(title="每車延滯（分鐘）"),
+                      xaxis=dict(nticks=16), hovermode="x unified", height=360,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0))
+    return fig
+
+
+def queue_profile_fig(q: dict[str, np.ndarray], title: str, peak_spans: list[tuple[str, str]] | None = None
+                      ) -> go.Figure:
+    """瓶頸排隊車輛數的平日剖面（5 分鐘）：現行 vs 新政策。"""
+    times = _tod_label(np.arange(len(q["Q0"])) * 5)
+    fig = go.Figure()
+    for y, name, color, dash in ((q["Q0"], "現行政策", GRAY, "dot"), (q["Q1"], "新政策", SERIES[0], None)):
+        fig.add_trace(go.Scatter(x=times, y=y, name=name, mode="lines", line=dict(color=color, width=2, dash=dash),
+                                 hovertemplate="%{x}　%{y:,.0f} PCU<extra>" + name + "</extra>"))
+    for a, b in peak_spans or []:
+        fig.add_vrect(x0=a, x1=b, fillcolor="#efefef", opacity=0.6, line_width=0, layer="below")
+    fig.update_layout(title=title, yaxis=dict(title="排隊車輛數（PCU，平日平均）", rangemode="tozero"),
+                      xaxis=dict(nticks=13), hovermode="x unified", height=360,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0))
+    return fig
+
+
+def cumulative_curve_fig(q: pd.DataFrame, day: str, h0: int = 12, h1: int = 22) -> go.Figure:
+    """單日的 Newell 累積曲線（斜座標）：累積到達 A(t) 與累積疏解 D(t)，皆扣除參考流率 q₀·t。
+
+    累積量動輒數萬輛，排隊只有數百輛，直接畫會看不出差距；扣除同一條參考線（q₀ = 該時段平均疏解率）後，
+    兩線的垂直距離仍 = 排隊車輛數，斜率變化則顯示到達或疏解高於／低於平均。
+    """
+    d = q[(q.k >= h0 * 12) & (q.k < h1 * 12)].sort_values("k")
+    q0 = float(d.D.mean())                  # 每 5 分鐘的平均疏解量
+    times = _tod_label(d.k * 5 + 5)        # 每個 5 分鐘區間結束時的累積量
+    ref = q0 * np.arange(1, len(d) + 1)
+    A = (d.lam.cumsum() + d.Q.iloc[0]).to_numpy() - ref
+    D = d.D.cumsum().to_numpy() - ref
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=times, y=D, name="累積疏解 D(t)", mode="lines", line=dict(color=SERIES[1], width=2),
+                             hovertemplate="%{x}　%{y:+,.0f}<extra>累積疏解（扣參考線）</extra>"))
+    fig.add_trace(go.Scatter(x=times, y=A, name="累積到達 A(t)", mode="lines", line=dict(color=SERIES[0], width=2),
+                             fill="tonexty", fillcolor="rgba(160,160,160,0.3)",
+                             hovertemplate="%{x}　%{y:+,.0f}<extra>累積到達（扣參考線）</extra>"))
+    hours = [f"{h:02d}:00" for h in range(h0 + 1, h1 + 1)]
+    fig.update_layout(title=f"累積曲線（{day}）：灰色面積 = 總排隊延滯",
+                      yaxis=dict(title=f"累積車輛數 − {q0 * 12:,.0f} PCU/時 × t"),
+                      xaxis=dict(tickvals=hours), hovermode="x unified", height=380,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0))
+    return fig

@@ -8,9 +8,11 @@
 - sankey_flows.parquet：最嚴重廊道瓶頸的「入口 → 門架 → 出口」流量
 - speed_flow_points.parquet：BPR 擬合使用的 15 分鐘觀測點（v/c、t/t0）
 - speed_flow_params.json：各廊道門架的 BPR 參數（t0、c、α、β、R²）
+- queue_inputs.parquet、queue_params.json、queue_validation.parquet：瓶頸點排隊模型（config queue_model）
+  的每平日 × 5 分鐘疏解量 D、排隊車輛 Q、到達量 λ，參數與 M06A 旅行時間驗證
 圖表：reports/figures/02_*.html
 
-用法：python src/02_bottleneck_diagnosis.py
+用法：python src/02_bottleneck_diagnosis.py [--queue-only]
 """
 
 from __future__ import annotations
@@ -217,9 +219,120 @@ def fit_speed_flow(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any]) -> dict[
     return params
 
 
+def build_queue_model(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any]) -> dict[str, Any]:
+    """建立瓶頸的點排隊模型輸入（每個平日 × 5 分鐘），並以 M06A 單車旅行時間驗證延滯。
+
+    - 每車延滯 w(t) = Σ_排隊路段 max(0, L/v − L/v_free)（小時）；v 為 M05A 路段中位數車速，
+      v_free 為平日 06–21 時車速的 free_speed_quantile 分位數；w 小於 min_delay_sec 時視為 0
+    - 疏解量 D：疏解門架（head_gantry）每 5 分鐘的 PCU
+    - 排隊車輛 Q = D 流率 × w（點排隊：最後一輛車的等候時間 = Q / 疏解率）
+    - 到達量 λ_k = D_k + Q_{k+1} − Q_k（Newell 累積曲線反推，同日內計算，日界 Q 視為 0）
+    - 驗證：M06A 小客車（31）在 validation_od 兩門架間的旅行時間中位數，扣除自由流旅行時間後，
+      與路段車速推算的延滯比較（平日 × 15 分鐘時段）
+
+    輸出：queue_inputs.parquet（bottleneck, date, k, D, Q, lam, w_sec）、
+          queue_validation.parquet、queue_params.json
+    """
+    qm = cfg["queue_model"]
+    h0, h1 = qm["validation_hours"]
+    rows, vals, params = [], [], {}
+    days_sql = f"SELECT date FROM read_parquet('{P}/calendar.parquet') WHERE is_weekday AND in_study"
+    for b in qm["bottlenecks"]:
+        secs = pd.DataFrame(b["sections"])
+        con.register("secs", secs)
+        sp = con.execute(f"""
+            SELECT gantry_id, CAST(ts AS DATE) AS date, (hour(ts) * 60 + minute(ts)) // 5 AS k, speed_median AS v
+            FROM read_parquet('{P}/bottleneck_ts.parquet')
+            WHERE gantry_id IN (SELECT gantry_id FROM secs) AND CAST(ts AS DATE) IN ({days_sql})
+        """).df()
+        hr = (sp.k // 12)
+        vfree = sp[(hr >= h0) & (hr < h1)].groupby("gantry_id").v.quantile(qm["free_speed_quantile"])
+        sp = sp.merge(secs, on="gantry_id")
+        sp["vf"] = sp.gantry_id.map(vfree)
+        sp["excess_h"] = np.maximum(0, sp.length_km / sp.v - sp.length_km / sp.vf).fillna(0.0)
+        w = sp.pivot_table(index=["date", "k"], columns="gantry_id", values="excess_h", aggfunc="sum")
+        # 補齊每日 288 個時段（缺值 = 無延滯）
+        dates = sorted(sp.date.unique())
+        full = pd.MultiIndex.from_product([dates, range(288)], names=["date", "k"])
+        w = w.reindex(full).fillna(0.0)
+        sec_cols = [s for s in secs.gantry_id]
+        w_tot = w[sec_cols].sum(axis=1)
+        flow = con.execute(f"""
+            SELECT CAST(ts AS DATE) AS date, (hour(ts) * 60 + minute(ts)) // 5 AS k, CAST(pcu AS DOUBLE) AS D
+            FROM read_parquet('{P}/bottleneck_ts.parquet')
+            WHERE gantry_id = '{b["head_gantry"]}' AND CAST(ts AS DATE) IN ({days_sql})
+        """).df().groupby(["date", "k"]).D.sum().reindex(full).fillna(0.0)
+        df = pd.DataFrame({"D": flow, "w_h": w_tot}).reset_index()
+        df.loc[df.w_h * 3600 < qm["min_delay_sec"], "w_h"] = 0.0
+        df["Q"] = df.D * 12 * df.w_h                       # D（PCU/5 分）× 12 = 流率（PCU/hr）
+        q_next = df.groupby("date").Q.shift(-1).fillna(0.0)
+        df["lam"] = df.D + q_next - df.Q
+        df["w_sec"] = df.w_h * 3600
+        df.insert(0, "bottleneck", b["name"])
+        rows.append(df[["bottleneck", "date", "k", "D", "Q", "lam", "w_sec"]])
+
+        # --- 驗證：M06A 單車旅行時間 ---
+        g_up, g_dn = b["validation_od"]
+        L_val = float(secs.length_km.sum())
+        vf_val = float((secs.length_km.sum()) / (secs.length_km / secs.gantry_id.map(vfree)).sum())
+        tt0_min = L_val / vf_val * 60
+        m06 = con.execute(f"""
+            WITH u AS (SELECT trip_id, pass_ts FROM read_parquet('{P}/trip_passes.parquet') WHERE gantry_id = '{g_up}'),
+                 d AS (SELECT trip_id, pass_ts FROM read_parquet('{P}/trip_passes.parquet') WHERE gantry_id = '{g_dn}')
+            SELECT CAST(u.pass_ts AS DATE) AS date, (hour(u.pass_ts) * 60 + minute(u.pass_ts)) // 15 AS bin15,
+                   greatest(median(epoch(d.pass_ts - u.pass_ts)) / 60.0 - {tt0_min}, 0) AS m06a_delay_min,
+                   count(*) AS n
+            FROM u JOIN d USING (trip_id)
+            JOIN read_parquet('{P}/corridor_trips.parquet') t USING (trip_id)
+            WHERE t.vehicle_type = 31 AND d.pass_ts > u.pass_ts AND epoch(d.pass_ts - u.pass_ts) < 3600
+              AND CAST(u.pass_ts AS DATE) IN ({days_sql})
+            GROUP BY ALL
+        """).df()
+        sec_delay = (w_tot.reset_index(name="w_h").assign(bin15=lambda x: x.k // 3)
+                     .groupby(["date", "bin15"]).w_h.mean().mul(60).rename("section_delay_min").reset_index())
+        v = m06.merge(sec_delay, on=["date", "bin15"])
+        v = v[(v.bin15 >= h0 * 4) & (v.bin15 < h1 * 4) & (v.n >= 20)].assign(bottleneck=b["name"])
+        vals.append(v)
+        corr = float(np.corrcoef(v.m06a_delay_min, v.section_delay_min)[0, 1])
+        mae = float((v.m06a_delay_min - v.section_delay_min).abs().mean())
+
+        queued = df[df.Q > 0]
+        params[b["name"]] = {
+            "head_gantry": b["head_gantry"], "sections": b["sections"], "validation_od": b["validation_od"],
+            "free_speed_kmh": {k: round(float(x), 2) for k, x in vfree.items()},
+            "free_tt_min": round(tt0_min, 3),
+            "n_days": len(dates),
+            "discharge_pcu_hr_median": round(float(queued.D.median() * 12), 1),
+            "discharge_pcu_hr_p90": round(float(queued.D.quantile(0.9) * 12), 1),
+            "queue_share_of_bins": round(float((df.Q > 0).mean()), 4),
+            "mean_daily_delay_pcu_hr": round(float(df.Q.sum() * 5 / 60 / len(dates)), 1),
+            "max_queue_pcu_p50_daily": round(float(df.groupby("date").Q.max().median()), 1),
+            "validation": {"corr": round(corr, 4), "mae_min": round(mae, 3), "n_bins": int(len(v)),
+                           "m06a_mean_min": round(float(v.m06a_delay_min.mean()), 3),
+                           "section_mean_min": round(float(v.section_delay_min.mean()), 3)},
+        }
+        log.info("排隊模型 %s：自由流 %s、疏解率中位數 %.0f PCU/hr、每平日延滯 %.0f PCU·hr、"
+                 "驗證 corr=%.3f、MAE=%.2f 分", b["name"], params[b["name"]]["free_speed_kmh"],
+                 params[b["name"]]["discharge_pcu_hr_median"], params[b["name"]]["mean_daily_delay_pcu_hr"],
+                 corr, mae)
+    pd.concat(rows).to_parquet(DATA_PROCESSED / "queue_inputs.parquet", index=False)
+    pd.concat(vals).to_parquet(DATA_PROCESSED / "queue_validation.parquet", index=False)
+    (DATA_PROCESSED / "queue_params.json").write_text(
+        json.dumps(params, ensure_ascii=False, indent=2), encoding="utf-8")
+    return params
+
+
 def main() -> None:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--queue-only", action="store_true", help="只重建點排隊模型（queue_*.parquet）")
+    args = ap.parse_args()
     cfg = load_config()
     con = duckdb.connect()
+    if cfg.get("queue_model", {}).get("enabled"):
+        build_queue_model(con, cfg)
+    if args.queue_only:
+        return
     hm = build_heatmap(con, cfg)
     rank = build_ranking(con, cfg)
     comp = build_composition(con, cfg)

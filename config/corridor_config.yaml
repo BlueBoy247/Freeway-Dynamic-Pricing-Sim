@@ -229,6 +229,23 @@ speed_flow:
   bin_width_vc: 0.05           # 依 v/c 分組，以組內 t/t0 中位數擬合（描述「典型」關係）
   min_bin_n: 10
 
+# 點排隊模型（模組 02 建立、模組 07 使用；突破限制 L4：以排隊取代瓶頸路段的 BPR）
+# 依 Newell 累積曲線：排隊車輛 Q(t) = 疏解流率 D(t) × 每車延滯 w(t)，到達率 λ = D + ΔQ/Δt。
+# 每車延滯 = 排隊路段各段的「實際旅行時間 − 自由流旅行時間」之和（以 M05A 路段車速計算）。
+queue_model:
+  enabled: true
+  bottlenecks:
+    - name: 新竹交流道北上匯入瓶頸
+      head_gantry: 01F0956N          # 疏解點的門架（流量以此門架 M03A 計，模擬器的需求比例也取此門架）
+      # 排隊所在路段：門架 → 下一個下游門架（M05A 路段車速）與路段長度（公里）
+      sections:
+        - {gantry_id: 01F0979N, length_km: 2.3}    # 97.9K → 95.6K
+        - {gantry_id: 01F0956N, length_km: 2.8}    # 95.6K → 92.8K（含新竹交流道 93K 匯入處）
+      validation_od: [01F0979N, 01F0928N]          # 以 M06A 單車在這兩門架間的旅行時間驗證延滯
+  free_speed_quantile: 0.85      # 自由流車速：平日 06–21 時路段車速的此分位數
+  min_delay_sec: 20              # 每車延滯低於此值視為無排隊（避免自由流的車速雜訊被當成排隊）
+  validation_hours: [6, 21]
+
 # 分群（模組 03）
 clustering:
   k_range: [3, 8]

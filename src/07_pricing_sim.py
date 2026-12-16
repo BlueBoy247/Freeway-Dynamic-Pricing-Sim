@@ -16,6 +16,10 @@
   改道或改搭大眾運輸（其中改搭比例 = A_od，其餘改走平面道路）、取消
 - 車速：各門架 × 15 分鐘，t_new = t_obs × BPR(v_new/c) / BPR(v_obs/c)（模組 02 的參數），
   即以觀測車速為基準的增量法，現行政策下必然等於觀測值
+- 瓶頸路段（config queue_model，預設新竹交流道北上匯入瓶頸）改用點排隊模型取代 BPR：
+  以模組 02 反推的每日 × 5 分鐘到達量 λ 乘上疏解門架的需求比例，逐日前推
+  Q' ← max(0, Q' + λ' − cap)；基準有排隊時 cap = 觀測疏解量（含容量下降），否則 cap = max(觀測量, 容量)，
+  現行政策下 Q' 必然等於觀測 Q。每車延滯變化 ΔW = ΣQ'/ΣD' − ΣQ/ΣD（Little 定律）加到排隊路段的門架上
 - 減碳：VKT × EF(速度, 車種)；改道至平面道路的旅次以 surface_speed_kmh 的 EF 計算增加量，另列
 - 公平：每趟 ΔToll、各族群負擔、受困通勤族負擔 CCB_od = Σ ΔToll × (1 − A_od)（通勤型 OD 的尖峰旅次）
 """
@@ -52,12 +56,14 @@ class PolicyParams:
     vot_scale: float = 1.0                 # 敏感度分析：時間價值 × 此倍數
     shift_scale: float = 1.0               # 敏感度分析：「轉移至肩峰」比例 × 此倍數（其餘依比例改道／取消）
     elasticity_overrides: tuple[tuple[str, float], ...] = ()   # (族群, 彈性) 覆寫 config 值
+    use_queue_model: bool = True           # 瓶頸路段以點排隊模型取代 BPR（需有模組 02 的 queue_inputs）
 
     @staticmethod
     def from_config(cfg: dict[str, Any], **kw: Any) -> "PolicyParams":
         tw = cfg["time_windows"]
         base = PolicyParams(free_km_threshold=cfg["pricing_baseline"]["free_km"],
-                            peak_windows=(tuple(tw["morning_peak"]), tuple(tw["evening_peak"])))
+                            peak_windows=(tuple(tw["morning_peak"]), tuple(tw["evening_peak"])),
+                            use_queue_model=bool(cfg.get("queue_model", {}).get("enabled", False)))
         return replace(base, **kw)
 
 
@@ -122,7 +128,22 @@ class SimData:
     pcu_vc: np.ndarray               # (3,) 各車種類別的 PCU
     group_codes: tuple[np.ndarray, np.ndarray]   # （彈性族群名稱, 每格的族群代碼）
     veh0: np.ndarray                 # (G, N_BINS, 3) 基準的每時段通過車次
+    queues: list["QueueData"] = field(default_factory=list)
     cfg: dict[str, Any] = field(repr=False, default_factory=dict)
+
+
+@dataclass
+class QueueData:
+    """一個瓶頸的點排隊模型輸入（模組 02 的 queue_inputs；陣列皆為 (天數, 288) 的 5 分鐘量，單位 PCU）。"""
+    name: str
+    head: int                        # 疏解門架在 gantry_ids 的索引
+    sec_idx: np.ndarray              # 排隊路段門架的索引
+    sec_free_sec: np.ndarray         # 各排隊路段門架的自由流旅行時間（秒，以門架代表長度計）
+    sec_weight: np.ndarray           # (len(sec), N_BINS) 延滯變化分配到各門架的比例
+    D: np.ndarray
+    Q: np.ndarray
+    lam: np.ndarray
+    cap: np.ndarray
 
 
 VC_CODES = {"small": 0, "large": 1, "trailer": 2}
@@ -209,14 +230,63 @@ def load_sim_data() -> SimData:
     veh0 = np.bincount(g["key"], weights=g["passes"], minlength=G * N_BINS * 3).reshape(G, N_BINS, 3)
     em = cfg["emissions"]
     ef_table = np.array([em["ef_g_per_km"][v] for v in VC_CODES], dtype=float)
+    queues = load_queues(cfg, gi, speed, seg_km,
+                         {gid: params[gid]["capacity_pcu_hr"] for gid in gantry_ids})
     return SimData(
         cells=cells, a=a, g=g, gantry_ids=gantry_ids, speed_obs=speed, seg_km=seg_km,
         bpr={k: np.array([params[gid][src] for gid in gantry_ids])
              for k, src in (("alpha", "alpha"), ("beta", "beta"), ("cap", "capacity_pcu_hr"))},
         ef_table=ef_table, ef_bins=np.array(em["speed_bins_kmh"], dtype=float), pcu_vc=pcu_vc, veh0=veh0,
+        queues=queues,
         group_codes=tuple(np.unique(a["group"].astype(str), return_inverse=True)),
         cfg=cfg,
     )
+
+
+def load_queues(cfg: dict[str, Any], gi: dict[str, int], speed: np.ndarray, seg_km: np.ndarray,
+                cap_hr: dict[str, float]) -> list[QueueData]:
+    """載入模組 02 的點排隊模型輸入；未啟用或缺檔時回傳空清單（模擬器退回全用 BPR）。"""
+    qm = cfg.get("queue_model", {})
+    q_path, p_path = DATA_PROCESSED / "queue_inputs.parquet", DATA_PROCESSED / "queue_params.json"
+    if not qm.get("enabled") or not q_path.exists() or not p_path.exists():
+        return []
+    qi = pd.read_parquet(q_path)
+    qp = json.loads(p_path.read_text(encoding="utf-8"))
+    out = []
+    for b in qm["bottlenecks"]:
+        d = qi[qi.bottleneck == b["name"]].sort_values(["date", "k"])
+        if d.empty or b["head_gantry"] not in gi or b["name"] not in qp:
+            continue
+        n = d.date.nunique()
+        D, Q, lam = (d[c].to_numpy(float).reshape(n, 288) for c in ("D", "Q", "lam"))
+        q_next = np.concatenate([Q[:, 1:], np.zeros((n, 1))], axis=1)
+        # 基準有排隊的時段：容量 = 觀測疏解量（含容量下降）；否則 = max(觀測量, 門架容量)
+        cap = np.where((Q > 0) | (q_next > 0), D, np.maximum(D, cap_hr[b["head_gantry"]] / 12))
+        secs = [s for s in b["sections"] if s["gantry_id"] in gi]
+        idx = np.array([gi[s["gantry_id"]] for s in secs])
+        vfree = qp[b["name"]]["free_speed_kmh"]
+        vf = np.array([vfree[s["gantry_id"]] for s in secs])
+        free_sec = seg_km[idx] / vf * 3600
+        # 延滯變化依各門架觀測的超額旅行時間比例分配；某時段皆無延滯時依代表長度分配
+        excess = np.maximum(0, seg_km[idx][:, None] / speed[idx] * 3600 - free_sec[:, None])
+        tot = excess.sum(axis=0)
+        w_len = (seg_km[idx] / seg_km[idx].sum())[:, None]
+        weight = np.where(tot > 0, excess / np.where(tot > 0, tot, 1), w_len)
+        out.append(QueueData(name=b["name"], head=gi[b["head_gantry"]], sec_idx=idx, sec_free_sec=free_sec,
+                             sec_weight=weight, D=D, Q=Q, lam=lam, cap=cap))
+    return out
+
+
+def run_queue(qd: QueueData, ratio15: np.ndarray) -> dict[str, np.ndarray]:
+    """逐日前推點排隊：λ' = λ × 需求比例（15 分鐘 → 5 分鐘），Q'_{k+1} = max(0, Q'_k + λ'_k − cap_k)。"""
+    lam1 = qd.lam * np.repeat(ratio15, 3)[None, :]
+    n, K = lam1.shape
+    Q1 = np.zeros((n, K + 1))
+    Q1[:, 0] = qd.Q[:, 0]
+    for k in range(K):
+        Q1[:, k + 1] = np.maximum(0.0, Q1[:, k] + lam1[:, k] - qd.cap[:, k])
+    D1 = Q1[:, :-1] + lam1 - Q1[:, 1:]          # 實際疏解量
+    return {"lam1": lam1, "Q1": Q1[:, :-1], "D1": D1}
 
 
 def elasticities(cfg: dict[str, Any]) -> dict[str, float]:
@@ -336,6 +406,35 @@ def simulate(params: PolicyParams | None = None, sd: SimData | None = None) -> d
     # 4. 車速與延滯（以觀測車速為基準的增量 BPR）
     t_obs = sd.seg_km[:, None] / sd.speed_obs * 3600                 # 秒
     t_new = t_obs * _bpr_ratio(new_flow, sd) / _bpr_ratio(base_flow, sd)
+    # 4b. 瓶頸路段改用點排隊模型（取代 BPR）
+    queue_out = []
+    if p.use_queue_model:
+        for qd in sd.queues:
+            h = qd.head
+            r15 = np.divide(new_flow[h], base_flow[h], out=np.ones(N_BINS), where=base_flow[h] > 0)
+            res = run_queue(qd, r15)
+            to15 = lambda x: x.reshape(x.shape[0], N_BINS, 3).sum(axis=(0, 2))   # noqa: E731
+            q0b, q1b, d0b, d1b = to15(qd.Q), to15(res["Q1"]), to15(qd.D), to15(res["D1"])
+            # 每車平均延滯（秒）= Σ Q·Δt / Σ D（Little 定律，Δt = 5 分鐘）
+            w0 = np.divide(q0b, d0b, out=np.zeros(N_BINS), where=d0b > 0) * 300
+            w1 = np.divide(q1b, d1b, out=np.zeros(N_BINS), where=d1b > 0) * 300
+            dw = w1 - w0
+            for j, gidx in enumerate(qd.sec_idx):
+                t_q = t_obs[gidx] + dw * qd.sec_weight[j]
+                t_new[gidx] = np.maximum(t_q, np.minimum(qd.sec_free_sec[j], t_obs[gidx]))
+            n_days = qd.Q.shape[0]
+            queue_out.append({
+                "name": qd.name, "gantry_id": sd.gantry_ids[h],
+                "delay0_pcu_hr": float(qd.Q.sum() * 5 / 60 / n_days),
+                "delay1_pcu_hr": float(res["Q1"].sum() * 5 / 60 / n_days),
+                "max_queue0": float(qd.Q.max(axis=1).mean()), "max_queue1": float(res["Q1"].max(axis=1).mean()),
+                "queue_bins0": float((qd.Q > 0).sum() / n_days * 5 / 60),
+                "queue_bins1": float((res["Q1"] > 1e-9).sum() / n_days * 5 / 60),
+                "profile": {"Q0": qd.Q.mean(axis=0), "Q1": res["Q1"].mean(axis=0),
+                            "lam0": qd.lam.mean(axis=0), "lam1": res["lam1"].mean(axis=0),
+                            "D0": qd.D.mean(axis=0), "D1": res["D1"].mean(axis=0),
+                            "w0_sec": w0, "w1_sec": w1},
+            })
     speed_new = sd.seg_km[:, None] / t_new * 3600
     p0, p1 = base_flow / to_hr, new_flow / to_hr                     # 每時段 PCU
     pm = np.broadcast_to(peak_bins[None, :], (G, N_BINS))
@@ -407,12 +506,18 @@ def simulate(params: PolicyParams | None = None, sd: SimData | None = None) -> d
         "co2_net_change_kg": (co2_corr1 - co2_corr0) + co2_outside + co2_surface,
         "revenue0": rev0, "revenue1": rev1, "revenue_change": rev1 - rev0,
         "ccb_total": float(ccb.sum()),
+        "use_queue_model": bool(p.use_queue_model and bool(sd.queues)),
     }
+    for qo in queue_out[:1]:    # 主要瓶頸的排隊指標（每平日）
+        summary.update({"queue_delay0_pcu_hr": qo["delay0_pcu_hr"], "queue_delay1_pcu_hr": qo["delay1_pcu_hr"],
+                        "queue_delay_saving_pcu_hr": qo["delay0_pcu_hr"] - qo["delay1_pcu_hr"],
+                        "queue_max0_pcu": qo["max_queue0"], "queue_max1_pcu": qo["max_queue1"],
+                        "queue_hours0": qo["queue_bins0"], "queue_hours1": qo["queue_bins1"]})
     return {
         "summary": summary, "params": asdict(p),
         "gantry_bins": {"gantry_ids": sd.gantry_ids, "speed0": sd.speed_obs, "speed1": speed_new,
                         "flow0": base_flow, "flow1": new_flow},
-        "by_segment": grp.reset_index(), "ccb_od": ccb_od, "cells": cells_out,
+        "by_segment": grp.reset_index(), "ccb_od": ccb_od, "cells": cells_out, "queues": queue_out,
     }
 
 
@@ -435,7 +540,11 @@ def run_scenarios(cfg: dict[str, Any], log: Any) -> None:
     rows = []
     for name, kw in SCENARIOS.items():
         r = simulate(PolicyParams.from_config(cfg, **kw), sd)
-        rows.append({"scenario": name, **kw, **r["summary"]})
+        # 模型比較：瓶頸路段改用 BPR（不用排隊模型）時的延滯與車速
+        rb = simulate(PolicyParams.from_config(cfg, **kw, use_queue_model=False), sd)["summary"]
+        rows.append({"scenario": name, **kw, **r["summary"],
+                     **{f"{m}_bpr": rb[m] for m in ("peak_delay_saving_veh_hr", "worst_peak_speed1", "peak_speed1",
+                                                    "co2_net_change_kg")}})
         log.info("%s：尖峰旅次 %+.1f%%，尖峰延滯節省 %.0f 車·時，尖峰車速 %.1f→%.1f，CO2 %+.0f kg，收入 %+.0f 元",
                  name, 100 * r["summary"]["peak_trip_change"], r["summary"]["peak_delay_saving_veh_hr"],
                  r["summary"]["peak_speed0"], r["summary"]["peak_speed1"], r["summary"]["co2_net_change_kg"],

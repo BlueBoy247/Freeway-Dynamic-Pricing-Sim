@@ -20,6 +20,9 @@
 >    - 輸出：`elasticity_estimates.json`（新增 `events`、`pooled`、`bunching`；保留 `recommended` 供模組 07 讀取）、`did_event_estimates.parquet`、`did_placebo.parquet`、`did_panel.parquet`（改為 OD × 事件層級）、`did_bunching.parquet`。
 > 2. **參數出處**：時間價值、小客車油耗成本與車速–排放曲線改用有出處的數值（主計總處薪資統計、運研所時間價值比例、交通部自用小客車調查、中油油價、Barth & Boriboonsomsin 2008），出處記於 config 註解與儀表板「資料來源與參考文獻」頁；大型車與聯結車仍為假設值（限制 L9）。
 > 3. **儀表板**：新增研究總覽、RQ4 獨立頁、資料來源與參考文獻頁；每張圖附「如何解讀」說明。
+> 4. **瓶頸點排隊模型（突破 L4，模組 02／07）**：01F0956N 的壅塞是局部主動瓶頸（新竹交流道匯入，非下游回堵），壅塞時疏解率約 3,360 PCU/時（容量下降）。
+>    - 模組 02 `build_queue_model`（config `queue_model`；`--queue-only` 只重建此部分）：每車延滯 w = Σ 排隊路段（01F0979N、01F0956N）的超額旅行時間（M05A 路段車速、自由流取 85 百分位），Q = 疏解流率 × w，λ = D + ΔQ（Newell 累積曲線反推）。以 M06A 小客車 01F0979N→01F0928N 旅行時間中位數驗證：相關係數 0.97、MAE 0.2 分鐘。輸出 `queue_inputs.parquet`（bottleneck, date, k, D, Q, lam, w_sec）、`queue_params.json`、`queue_validation.parquet`。
+>    - 模組 07：`PolicyParams.use_queue_model`（預設依 config），對每個平日逐 5 分鐘前推 Q' = max(0, Q' + λ·r − cap)，r 為疏解門架的需求比例；基準有排隊時 cap = 觀測疏解量，否則 max(觀測量, BPR 容量)，現行政策下必然重現觀測排隊。每車延滯變化（Little 定律）依觀測超額時間比例加到排隊路段門架，取代 BPR。摘要新增 `queue_*` 欄位；`scenarios.parquet` 新增 `*_bpr` 欄位供模型比較。
 
 ## 零、研究問題
 
@@ -112,7 +115,9 @@
    - `c` 取觀測流量的 95 百分位數或速度崩落點
    - `α`、`β` 以非線性最小平方法估計，並輸出 R² 與殘差圖
 
-**輸出**：`speed_flow_params.json`、`bottleneck_ranking.parquet`、`reports/figures/`
+4. **瓶頸點排隊模型**（v4 新增）：見開頭 v4 修訂說明第 4 點。
+
+**輸出**：`speed_flow_params.json`、`bottleneck_ranking.parquet`、`queue_inputs.parquet`、`queue_params.json`、`queue_validation.parquet`、`reports/figures/`
 
 ### 模組 3：`src/03_od_clustering.py`（用路人旅次結構分群）
 
@@ -223,7 +228,7 @@
 - **L1**：20km 優惠是每車每日累計，但 M06A 沒有車輛識別碼，只能以單趟近似。例如來回各 15 km 的通勤者，實際上要付 10 km 的費用。
 - **L2**：M06A 只記錄國道內的路徑，起訖點是交流道，不是真實的出發地與目的地。
 - **L3**：價格彈性具不確定性，以敏感度分析與 DID 區間交叉檢驗。
-- **L4**：速度–流量模型是路段層級，沒有模擬網路均衡與上下游回堵。
+- **L4**：速度–流量模型是路段層級，沒有模擬網路均衡與上下游回堵。（v4：最嚴重瓶頸改用點排隊模型；仍不描述排隊的空間延伸、容量下降能否避免，以及車速改善後的回流需求）
 - **L5**：替代可及性沒有納入班距、票價與轉乘時間。
 - **L6**：氣象測站只代表測站附近的天候。
 - **L7**：交流道位置是由門架座標推估的。

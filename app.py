@@ -59,7 +59,7 @@ def sim_module() -> Any:
 def run_sim(params_items: tuple) -> dict[str, Any]:
     m, sd = sim_module()
     r = m.simulate(m.PolicyParams(**dict(params_items)), sd)
-    return {k: r[k] for k in ("summary", "by_segment", "ccb_od", "gantry_bins")}
+    return {k: r[k] for k in ("summary", "by_segment", "ccb_od", "gantry_bins", "queues")}
 
 
 def missing(*names: str) -> bool:
@@ -165,7 +165,9 @@ def overview_findings() -> list[dict[str, str]]:
         s = sc.set_index("scenario")
         r1, r2 = s.loc["取消免費里程"], s.loc["尖峰 1.5 倍"]
         rows.append({"研究問題": f"RQ5 {RQ[5]}", "主要發現":
-                     f"取消免費里程：尖峰旅次 {r1.peak_trip_change:+.1%}、尖峰延滯節省 {r1.peak_delay_saving_veh_hr:,.0f} 車·時／平日；"
+                     f"取消免費里程：尖峰旅次 {r1.peak_trip_change:+.1%}、尖峰延滯節省 {r1.peak_delay_saving_veh_hr:,.0f} 車·時／平日"
+                     + (f"（瓶頸用 BPR 則為 {r1.peak_delay_saving_veh_hr_bpr:,.0f}；排隊模型顯示瓶頸到達量只比疏解能力多約 1.6%，"
+                        "小幅減量即可大幅縮短排隊）" if "peak_delay_saving_veh_hr_bpr" in s.columns else "") + "；"
                      f"只把尖峰費率提高 1.5 倍：尖峰旅次僅 {r2.peak_trip_change:+.1%}，因為 20 km 內仍免費。"})
     return rows
 
@@ -255,7 +257,58 @@ def page_bottleneck() -> None:
 - **為什麼分組擬合**：壅塞時流量反而下降（車子塞住過不去），同一個 v/c 會同時出現暢通與壅塞兩種狀態。
   因此先把 v/c 分組、取每組的中位數再擬合，描述「某個流量下的典型旅行時間」。分組 R² 高、個別觀測 R² 低是正常的（限制 L4）。
 - 最嚴重瓶頸 01F0956N 在壅塞時通過量明顯下降（容量下降），點會集中在 v/c 不高、t/t0 卻很高的位置，這是 BPR 的已知限制。
+  因此下一節改用**點排隊模型**描述這個瓶頸。
 """)
+    queue_section()
+
+
+def queue_section() -> None:
+    """RQ1：瓶頸的點排隊模型（突破限制 L4）。"""
+    qp, qi, qv = read_json("queue_params"), read_parquet("queue_inputs"), read_parquet("queue_validation")
+    if qp is None or qi is None or qv is None:
+        return
+    name, p = next(iter(qp.items()))
+    st.subheader(f"瓶頸點排隊模型：{name}")
+    st.markdown(f"""
+BPR 只用流量解釋車速，但 {p["head_gantry"]} 的壅塞是**排隊**：上游到達的車多於瓶頸能疏解的車，多出來的車就在
+{"、".join(s["gantry_id"] for s in p["sections"])} 路段排隊。排隊模型直接描述這個過程，因此可以回答
+「到達量減少一點點，排隊會縮短多少」。
+""")
+    c = st.columns(4)
+    c[0].metric("壅塞時疏解率（中位數）", f"{p['discharge_pcu_hr_median']:,.0f} PCU/時",
+                help="有排隊時通過瓶頸門架的流量；低於暢通時的高流量，即「容量下降」")
+    c[1].metric("每平日排隊延滯", f"{p['mean_daily_delay_pcu_hr']:,.0f} PCU·時")
+    c[2].metric("每日最長排隊（中位數）", f"{p['max_queue_pcu_p50_daily']:,.0f} PCU")
+    c[3].metric("延滯驗證：相關係數", f"{p['validation']['corr']:.3f}",
+                help=f"平均絕對誤差 {p['validation']['mae_min']:.2f} 分鐘（{p['validation']['n_bins']:,} 個平日 15 分鐘時段）")
+    c1, c2 = st.columns(2)
+    with c1:
+        chart(figures.queue_validation_fig(qv))
+    with c2:
+        mx = qi.groupby("date").Q.max()
+        dates = sorted(mx.index)
+        default = mx.sub(mx.median()).abs().idxmin()
+        day = st.selectbox("日期（預設為排隊長度居中的平日）", dates, index=dates.index(default),
+                           format_func=lambda d: pd.Timestamp(d).strftime("%Y-%m-%d（%a）"))
+        chart(figures.cumulative_curve_fig(qi[qi.date == day], pd.Timestamp(day).strftime("%Y-%m-%d")))
+    guide(f"""
+**模型**（Newell 累積曲線／點排隊）：
+1. **每車延滯** w(t)：把排隊路段各段的「實際旅行時間 − 自由流旅行時間」加總，車速來自 M05A 路段車速，
+   自由流車速取平日 06–21 時的第 85 百分位。
+2. **排隊車輛數** Q(t) = 疏解率 × w(t)：在點排隊中，最後一輛車要等「前面排隊的車輛數 ÷ 疏解率」的時間。
+3. **到達量** λ(t) = 疏解量 + 排隊的增加量：由觀測的疏解量與排隊變化，反推上游原本「想通過」的車流。
+
+**左圖（驗證）**：藍線是 ETC 旅次軌跡（M06A）中小客車從 {p["validation_od"][0]}
+到 {p["validation_od"][1]} 的實際旅行時間，扣除自由流旅行時間後的延滯；橘色虛線是用路段車速推算的延滯。兩條線幾乎重疊
+（相關係數 {p['validation']['corr']:.3f}），代表模型使用的延滯與用路人實際多花的時間一致。
+
+**右圖（累積曲線）**：藍線是自 12:00 起累積到達的車輛數，橘線是累積通過瓶頸的車輛數。因為累積量有數萬輛、排隊只有數百輛，
+兩條線都先扣掉同一條「平均疏解率 × 時間」的參考線（交通工程常用的斜座標），差距才看得出來。
+兩線之間的**垂直距離 = 當下排隊的車輛數**，**水平距離 = 那一輛車的排隊延滯**，灰色面積 = 全部車輛的總延滯；
+曲線往上爬代表該時段流量高於平均、往下代表低於平均。
+- **看法**：晚尖峰時藍線只比橘線陡一點點（到達只比疏解多約 1–2%），但持續數小時後就累積成數百輛的排隊。
+  反過來說，**只要讓到達量減少幾個百分點，排隊就會大幅縮短**，這是 BPR 曲線描述不出來的非線性效果。
+""", "如何解讀排隊模型")
 
 
 # ---------------------------------------------------------------------------
@@ -526,8 +579,8 @@ def page_elasticity() -> None:
 - **結果**：比值從凌晨 3 時起就一路平滑下降，05:00 前後沒有明顯的跳動；長途旅次在 05:15 之後的比值反而更高。
   也就是說，連假用路人**沒有明顯為了夜間免費而集中在 05:00 前出發**（連假凌晨車多，是為了避開白天壅塞的長期習慣）。
 - **對 RQ5 的意涵**：政策實驗室假設尖峰減少的旅次有一半「轉移至肩峰」；這裡的證據顯示純粹因價格而移轉出發時間的反應可能不大，
-  因此 RQ5 的敏感度分析把轉移比例調為 0.5 倍與 1.5 倍；結果顯示尖峰延滯節省幾乎不變（轉移者離開尖峰的效果與改道、取消相同），
-  主要影響的是收入與離峰碳排。
+  因此 RQ5 的敏感度分析把轉移比例調為 0.5 倍與 1.5 倍。在瓶頸排隊模型下，轉移到肩峰的車流會讓下午的排隊更早開始，
+  所以**轉移比例越低、尖峰延滯節省反而越多**；若改用 BPR，延滯節省則幾乎不受轉移比例影響。
 - 使用 {len(est['bunching']['free_days'])} 個週末型連假日、{est['bunching']['n_weekends']} 個一般週末。
 """)
 
@@ -564,11 +617,15 @@ def page_lab() -> None:
         with st.expander("各族群彈性"):
             overrides = tuple((k, st.slider(k, -1.5, 0.0, float(v), 0.05))
                               for k, v in CFG["elasticity"]["by_segment"].items())
+        st.header("模型設定")
+        use_queue = st.radio("瓶頸延滯模型", ["點排隊模型", "BPR 曲線"], index=0 if sd.queues else 1,
+                             disabled=not sd.queues,
+                             help="點排隊模型描述瓶頸排隊的累積與消散（RQ1 驗證）；BPR 為原本的速度–流量曲線") == "點排隊模型"
     params = dict(free_km_threshold=free_km, peak_multiplier=peak_mult, offpeak_discount=off_disc,
                   peak_windows=((am[0].strftime("%H:%M"), am[1].strftime("%H:%M")),
                                 (pm[0].strftime("%H:%M"), pm[1].strftime("%H:%M"))),
                   apply_vehicle_classes=tuple(classes), elasticity_scale=el_scale, vot_scale=vot_scale,
-                  elasticity_overrides=overrides)
+                  elasticity_overrides=overrides, use_queue_model=use_queue)
     r = run_sim(tuple(params.items()))
     s = r["summary"]
 
@@ -586,7 +643,8 @@ def page_lab() -> None:
 1. 依新的費率計算每一類旅次（OD × 時段 × 車種）的**一般化成本** GC = 通行費 + 油耗成本 × 里程 + 時間價值 × 旅行時間。
 2. 以固定彈性需求模型 Q₁ = Q₀ × (GC₁ / GC₀)^ε 計算旅次量變化；ε 依族群不同（短程通勤、有無大眾運輸替代、長途、貨運）。
 3. 尖峰減少的旅次依比例分配到「轉移至肩峰」「改搭大眾運輸或改道」「取消旅次」。
-4. 各門架、每 15 分鐘的流量變化以 RQ1 的 BPR 曲線換算成車速變化，再計算延滯、CO₂ 與收入。
+4. 各門架、每 15 分鐘的流量變化以 RQ1 的 BPR 曲線換算成車速變化；最嚴重瓶頸（新竹交流道北上）改用 RQ1 的
+   **點排隊模型**：把每個平日的到達量乘上需求變化比例，逐 5 分鐘重算排隊長度與每車延滯。再計算延滯、CO₂ 與收入。
 
 **五個指標**：
 - **尖峰廊道旅次**：平日尖峰時段經過廊道的旅次數及變化（紅色向下箭頭代表減少，是政策想要的方向）。
@@ -620,6 +678,29 @@ def page_lab() -> None:
                                      s["co2_freeway_outside_change_kg"] / 1000, s["co2_surface_added_kg"] / 1000,
                                      s["co2_net_change_kg"] / 1000]})
         st.dataframe(co2.style.format({"變化": "{:+,.2f}"}), hide_index=True, width="stretch")
+    qs = r.get("queues") or []
+    if qs:
+        q = qs[0]
+        st.markdown(f"**瓶頸排隊（{q['name']}）**")
+        cq = st.columns(3)
+        cq[0].metric("每平日排隊延滯", f"{s['queue_delay1_pcu_hr']:,.0f} PCU·時",
+                     f"{s['queue_delay1_pcu_hr'] - s['queue_delay0_pcu_hr']:+,.0f}", delta_color="inverse")
+        cq[1].metric("每日最長排隊（平均）", f"{s['queue_max1_pcu']:,.0f} PCU",
+                     f"{s['queue_max1_pcu'] - s['queue_max0_pcu']:+,.0f}", delta_color="inverse")
+        cq[2].metric("每日排隊時數", f"{s['queue_hours1']:.1f} 小時",
+                     f"{s['queue_hours1'] - s['queue_hours0']:+.1f}", delta_color="inverse")
+        chart(figures.queue_profile_fig(q["profile"], f"{q['gantry_id']} 排隊車輛數：平日平均剖面",
+                                        [(params["peak_windows"][0][0], params["peak_windows"][0][1]),
+                                         (params["peak_windows"][1][0], params["peak_windows"][1][1])]))
+        guide("""
+- 灰色虛線是現行政策下、平日各 5 分鐘的平均排隊車輛數（由 RQ1 的排隊模型反推），藍線是新政策下重新模擬的排隊。
+- 排隊會「累積」：下午到達量只要稍微超過疏解能力，排隊就一路變長到晚上才消散。因此**肩峰（尖峰前）的車流也很重要**：
+  離峰打折若把車流吸引到 15:00–16:30，這段時間本來就已經在排隊，排隊會更早開始、帶進尖峰，反而更塞。
+- 模擬假設瓶頸疏解率在原本有排隊的時段維持觀測值（容量下降後的水準），不假設政策能恢復容量，屬於保守估計；
+  但點排隊假設到達量的小幅減少會一對一地縮短排隊，且沒有考慮「國道變順後，原本走平面道路的車回流」的誘發需求，實際效果可能較小。
+  可在左側「瓶頸延滯模型」切換為 BPR 比較兩者，真實效果可視為介於兩者之間。
+""", "如何解讀瓶頸排隊")
+
     guide("""
 - **左圖**：所選門架在平日各 15 分鐘的平均車速，灰色虛線是現行政策，藍色實線是新政策；淺灰色底是尖峰收費時段。
   兩線之間的差距就是政策帶來的車速改善（或惡化）。可切換門架比較上下游。
@@ -658,6 +739,7 @@ def page_lab() -> None:
     if sc is not None:
         t = sc[["scenario", "peak_trip_change", "peak_delay_saving_veh_hr", "worst_peak_speed1", "co2_net_change_kg",
                 "revenue_change", "ccb_total"]].copy()
+        has_bpr = "peak_delay_saving_veh_hr_bpr" in sc
         t["co2_net_change_kg"] /= 1000
         t["revenue_change"] /= 1e4
         t.columns = ["情境", "尖峰旅次變化", "尖峰延滯節省（車·時）", "瓶頸尖峰車速（km/h）", "CO₂ 淨變化（公噸）",
@@ -669,8 +751,22 @@ def page_lab() -> None:
         guide("""
 - 五個預先算好的政策情境，方便並排比較效率（旅次、延滯、車速、CO₂）與公平（受困通勤負擔）。
 - **看法**：只提高尖峰倍數時，20 km 以內仍然免費，短程尖峰旅次幾乎不受影響；要影響短程尖峰車流，必須同時調整免費里程。
-  「離峰 0.7 倍」雖然能吸引旅次離開尖峰，但也會誘發新的離峰旅次，使收入與碳排反而惡化。
+  「離峰 0.7 倍」雖然能吸引旅次離開尖峰，但也會誘發新的離峰旅次，使收入與碳排反而惡化；
+  在排隊模型下，誘發的肩峰車流還會讓瓶頸更早開始排隊，延滯節省因此比只加尖峰價更少。
 """, "如何解讀情境比較")
+        if has_bpr:
+            st.markdown("**模型比較：瓶頸用點排隊模型 vs BPR 曲線**")
+            mc = sc[["scenario", "peak_delay_saving_veh_hr", "peak_delay_saving_veh_hr_bpr", "worst_peak_speed1",
+                     "worst_peak_speed1_bpr"]].copy()
+            mc.columns = ["情境", "尖峰延滯節省：排隊模型", "尖峰延滯節省：BPR", "瓶頸尖峰車速：排隊模型", "瓶頸尖峰車速：BPR"]
+            st.dataframe(mc.style.format({c: "{:,.0f}" for c in mc.columns[1:3]} | {c: "{:.1f}" for c in mc.columns[3:]}),
+                         hide_index=True, width="stretch")
+            guide("""
+- 兩種模型只在最嚴重瓶頸（新竹交流道北上）不同，其餘門架都用 BPR。
+- **看法**：減少到達量的政策（取消或縮減免費里程、尖峰加價），在排隊模型下的改善明顯大於 BPR，因為瓶頸排隊形成期間的到達量只比疏解能力多約 1.6%，
+  少量的需求減少就能大幅縮短排隊；相反地，把車流推到肩峰的政策（離峰打折）在排隊模型下效果更差。
+  BPR 可視為改善幅度的下限，排隊模型則是在「疏解率不變」假設下的估計。
+""", "如何解讀模型比較")
     sens = read_parquet("sensitivity")
     if sens is not None:
         st.subheader("敏感度分析（中心情境：尖峰 1.5 倍＋離峰 0.7 倍）")
@@ -702,19 +798,19 @@ def page_method() -> None:
 | 模組 | 方法 | 對應研究問題 |
 |---|---|---|
 | 01 | DuckDB 處理 ETC 旅次軌跡（約 2,500 萬趟），推得出入口交流道、廊道通行時間與現行通行費 | 全部 |
-| 02 | 全線車速時空熱力圖、壅塞排名、尖峰車流組成、BPR 速度–流量模型（v/c 分組中位數擬合） | RQ1 |
+| 02 | 全線車速時空熱力圖、壅塞排名、尖峰車流組成、BPR 速度–流量模型（v/c 分組中位數擬合）、瓶頸點排隊模型（Newell 累積曲線，以 ETC 旅行時間驗證） | RQ1 |
 | 03 | 規則分群、K-Prototypes（Gower 距離 Silhouette 選 k）、OD 時間樣態 K-Means | RQ2 |
 | 04 | LightGBM 直接多步預測（依時間切分），與三種基準模型比較，以 SHAP 解釋 | RQ3 |
 | 05 | 多事件堆疊 DID、隨機化推論、清明前週末、05:00 收費斷點分析 | RQ4 |
 | 06 | 交流道緩衝區內的客運路線與鐵路車站，建立替代可及性指數 | RQ5 |
-| 07 | 一般化成本 × 固定彈性需求、增量 BPR 車速、減碳、收入與受困通勤族負擔 | RQ5 |
+| 07 | 一般化成本 × 固定彈性需求、增量 BPR 車速（瓶頸改用點排隊模型逐日模擬）、減碳、收入與受困通勤族負擔 | RQ5 |
 """)
     st.subheader("研究限制")
     st.markdown("""
 - **L1**：20 km 優惠是每車每日累計，但 ETC 旅次資料沒有車輛識別碼，只能以單趟近似（來回各 15 km 的通勤者實際要付 10 km）。
 - **L2**：旅次軌跡只記錄國道內的路徑，起訖點是交流道，不是真實的出發地與目的地。
 - **L3**：價格彈性具不確定性，以敏感度分析與 RQ4 的實證區間交叉檢驗。
-- **L4**：速度–流量模型是路段層級的 BPR 曲線。資料顯示 01F0956N 的壅塞不是下游回堵，而是局部的主動瓶頸（國 3 經新竹系統匯入、交流道交織）：壅塞時通過量約 3,300 PCU/時，明顯低於下游門架，即「容量下降」現象。BPR 以流量解釋車速，無法描述排隊的形成與消散，可能低估需求減少帶來的改善。
+- **L4（已部分突破）**：路段層級的 BPR 曲線無法描述排隊。資料顯示 01F0956N 的壅塞不是下游回堵，而是局部的主動瓶頸（國 3 經新竹系統匯入、交流道交織）：壅塞時通過量約 3,300 PCU/時，即「容量下降」。本研究因此對這個瓶頸建立**點排隊模型**（Newell 累積曲線），以路段車速推算的每車延滯經 ETC 實測旅行時間驗證（相關係數約 0.97），模擬器改以排隊模型計算該瓶頸的延滯。仍存在的限制：(1) 點排隊不描述排隊在空間上的延伸與對上游交流道的影響；(2) 疏解率在原有排隊時段固定為觀測值，不模擬容量下降能否因需求減少而避免；(3) 其餘門架仍使用 BPR。
 - **L5**：替代可及性沒有納入班距、票價與轉乘時間。
 - **L6**：氣象測站只代表測站附近的天候。
 - **L7**：交流道位置是由門架座標推估的。
