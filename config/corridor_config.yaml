@@ -58,6 +58,20 @@ gantries:
     - { id: "01F0950S", section: "新竹(新竹、竹東)→新竹(科學園區)", km: 95.0 }
     - { id: "01F0980S", section: "新竹(科學園區)→新竹系統", km: 98.0 }
 
+# 資料清洗與特徵工程（模組 01）
+etl:
+  # 事件類型代碼（LiveEvents EventType）：1 交通事故、2 施工、3 壅塞、4 特殊管制、5 天候、8 其他異常告警
+  # 壅塞（3）是被解釋的結果本身，不可當作事故特徵
+  incident_event_types: ["1", "8"]
+  roadwork_event_types: ["2"]
+  event_road_names: { "01F": "國道一號" }        # 門架前綴 → 事件 Road 欄位名稱
+  event_direction_names: { N: "北向", S: "南向" }
+  rain_threshold_mm: 0.5                        # 逐時雨量 ≥ 此值記為 is_rain
+  weather_max_distance_km: 15.0                 # 門架與最近測站超過此距離則不配對雨量（缺值）
+  speed_vehicle_type: 31                        # 中位數車速優先採用的車種；無資料時改用各車種流量加權
+  road_short_names: { "000010": "國1", "00001A": "國1汐五高架", "00001B": "國1五楊高架",
+                      "000030": "國3", "000031": "國3甲", "000050": "國5" }
+
 # 瓶頸診斷範圍（模組 02 的全線熱力圖）
 diagnosis:
   freeway_prefix: "01F"
@@ -74,7 +88,58 @@ time_windows:
 # 範例格式：
 #  - { start: "YYYY-MM-DD", end: "YYYY-MM-DD", name: "中秋節", suspend_free_km: true,
 #      hov_control: [{ date: "YYYY-MM-DD", from: "07:00", to: "12:00" }] }
-holidays: []
+# 研究期間內三個連假皆為「單一費率、優惠里程：無、每日 0–5 時暫停收費」，公告未提及高乘載管制
+# 來源：遠通電收公告 p=1759（中秋及教師節）、p=1761（國慶）、p=1763（光復節）
+#   https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=<編號>
+# night_free: 每日此時段國道全線暫停收費
+# rate_override: 連假期間的單一費率（元/公里，無 20km 優惠、無長途折扣）
+holidays:
+  - { start: "2026-09-25", end: "2026-09-28", name: "中秋節及教師節", suspend_free_km: true,
+      night_free: ["00:00", "05:00"], hov_control: [], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1759" }
+  - { start: "2026-10-09", end: "2026-10-11", name: "國慶日", suspend_free_km: true,
+      night_free: ["00:00", "05:00"], hov_control: [], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1761" }
+  - { start: "2026-10-24", end: "2026-10-26", name: "光復節", suspend_free_km: true,
+      night_free: ["00:00", "05:00"], hov_control: [], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1763" }
+holiday_rate_override:
+  small: 0.90
+  large: 1.12
+  trailer: 1.35
+
+# 彈性實證（模組 05）：研究期間以外的價格事件，擴充自然實驗樣本
+# 2018 年 228 連假起，所有連續假期與單一國定假日一律採單一費率、取消每日 20km 優惠，
+# 因此沒有「放假但不調價」的對照日；改用多事件堆疊、隨機化推論與「清明前週末」（非連假、但調價）識別。
+# 事件依據：遠通電收「國道計程收費連續假期措施」公告（下列 source）
+did:
+  min_mean_daily_trips: 20       # OD 在對照日平均每日旅次需達此值
+  near_control_days: 28          # 每個事件的對照週末：事件前後 28 天內的一般週末
+  exclude_edge_days: true        # 3 天以上的連假排除首尾日（返鄉、出遊潮集中）
+  extension:                     # 只下載 M06A：此期間所有週末 + 事件日 + 單日假期的同星期對照日
+    start: "2025-03-01"
+    end: "2026-08-31"
+    # 無公告可查證的日期，不作為對照日（2025 勞動節僅勞工放假，收費措施未查證）
+    exclude_days: ["2025-05-01", "2025-05-02", "2025-05-03", "2025-05-04"]
+  # kind：holiday（連假，夜間 0–5 時免費）、single_day（單日國定假日，無夜間免費）、
+  #       discount_weekend（清明前週末，全日單一費率 7 折、無 20km 優惠）、spring_festival（春節，組成變化極大，僅作參考）
+  extra_events:
+    - { start: "2025-03-22", end: "2025-03-23", name: "2025 清明前第 2 週末", kind: discount_weekend, rate_small: 0.63, night_free: null, source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1740" }
+    - { start: "2025-03-29", end: "2025-03-30", name: "2025 清明前第 1 週末", kind: discount_weekend, rate_small: 0.63, night_free: null, source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1740" }
+    - { start: "2025-04-03", end: "2025-04-06", name: "2025 清明節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1740" }
+    - { start: "2025-05-30", end: "2025-06-01", name: "2025 端午節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1741" }
+    - { start: "2025-09-27", end: "2025-09-29", name: "2025 教師節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1744" }
+    - { start: "2025-10-04", end: "2025-10-06", name: "2025 中秋節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1744" }
+    - { start: "2025-10-10", end: "2025-10-12", name: "2025 國慶日", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1744" }
+    - { start: "2025-10-24", end: "2025-10-26", name: "2025 光復節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1746" }
+    - { start: "2025-12-25", end: "2025-12-25", name: "2025 行憲紀念日", kind: single_day, rate_small: 0.90, night_free: null, source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1748" }
+    - { start: "2026-01-01", end: "2026-01-01", name: "2026 元旦", kind: single_day, rate_small: 0.90, night_free: null, source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1748" }
+    - { start: "2026-02-14", end: "2026-02-22", name: "2026 春節", kind: spring_festival, rate_small: 0.90, night_free: ["00:00", "05:00"], night_free_from: "2026-02-17", source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1751" }
+    - { start: "2026-02-27", end: "2026-03-01", name: "2026 和平紀念日", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1751" }
+    - { start: "2026-03-21", end: "2026-03-22", name: "2026 清明前第 2 週末", kind: discount_weekend, rate_small: 0.63, night_free: null, source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1753" }
+    - { start: "2026-03-28", end: "2026-03-29", name: "2026 清明前第 1 週末", kind: discount_weekend, rate_small: 0.63, night_free: null, source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1753" }
+    - { start: "2026-04-03", end: "2026-04-06", name: "2026 清明節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1753" }
+    - { start: "2026-05-01", end: "2026-05-03", name: "2026 勞動節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1755" }
+    - { start: "2026-06-19", end: "2026-06-21", name: "2026 端午節", kind: holiday, rate_small: 0.90, night_free: ["00:00", "05:00"], source: "https://fare.fetc.net.tw/Publish.aspx?cnid=59&p=1757" }
+  randomization_draws: 0         # 0 = 用所有一般週末逐一當作假處理日（排列檢定）
+  bunching_window: ["03:00", "07:00"]   # 05:00 收費斷點分析的時間窗
 
 # 現行國道費率（元/公里）；車種代碼對應：31、32→small，41、42→large，5→trailer
 pricing_baseline:
@@ -87,12 +152,32 @@ pricing_baseline:
   vehicle_class_map: { "31": small, "32": small, "41": large, "42": large, "5": trailer }
   pcu: { "31": 1.0, "32": 1.0, "41": 2.0, "42": 2.0, "5": 3.0 }   # 小客車當量，可依文獻調整
 
-# 一般化成本參數（暫定值，報告中須註明出處，儀表板會提供敏感度分析）
+# 一般化成本參數（2026-12-16 依下列來源校正；大型車與聯結車仍為假設值，儀表板提供敏感度分析）
+# 時間價值 = 平均總時薪 × 60% × 每車乘載人數
+#   - 平均總時薪 223 元：行政院主計總處 114 年全年工業及服務業全體受僱員工「每人每月平均總時薪」
+#     （114 年 12 月暨全年薪資及生產力統計新聞稿，表 16）
+#   - 60%：運研所與中央大學（民國 77 年）時間價值實證研究，單位時間價值為時薪的 60%–80%，取下限
+#     （轉引自高公局〈國道 1 號汐止收費站至汐五高架交通改善規劃〉第七章經濟效益評估）
+#   - 乘載人數：小客車平日 1.7 人（交通部 111 年自用小客車使用狀況調查，平日每次平均乘坐 1.7 人含駕駛）；
+#     大型車與聯結車 1.1 人（同上高公局報告表 7.3-1 之大貨／聯結車乘載率，未計貨物時間價值）
+#   - 小客車：223 × 0.6 × 1.7 ≈ 228；大型車／聯結車：223 × 0.6 × 1.1 ≈ 147
+# 油耗成本（小客車）= 95 無鉛汽油 32.7 元/L（台灣中油，2026-09-14 起至 11 月底）× 0.090 L/km
+#   - 0.090 L/km 由下方 emissions 的 CO2 速度曲線在 90 km/h（204 g/km）÷ 汽油 2.263 kgCO2/L 換算
+#   - 大型車 6.0、聯結車 8.0 元/km 為假設值（無本土來源）
 generalized_cost:
-  value_of_time_ntd_per_hr: { small: 200, large: 300, trailer: 350 }   # TODO: 以運研所時間價值研究校正
-  fuel_cost_ntd_per_km:     { small: 2.5, large: 6.0, trailer: 8.0 }   # TODO: 依油價與平均油耗校正
+  value_of_time_ntd_per_hr: { small: 228, large: 147, trailer: 147 }
+  fuel_cost_ntd_per_km:     { small: 2.95, large: 6.0, trailer: 8.0 }
+  sources:
+    wage: "https://ws.dgbas.gov.tw/001/Upload/463/relfile/10980/235863/1-薪資及生產力統計新聞稿11412.pdf"
+    vot_ratio: "https://www.freeway.gov.tw/Upload/research/201310/CH07_463383.pdf"
+    occupancy: "https://www.nownews.com/news/6292949"
+    fuel_price: "https://vipmbr.cpc.com.tw/mbwebs/ShowHistoryPrice_oil.aspx"
 
-# 價格反應：一般化成本彈性（暫定值，source 可設為 did，改用模組 05 的估計值）
+# 價格反應：一般化成本彈性（source 可設為 did，改用模組 05 的估計值）
+#   文獻範圍：Matas & Raymond (2003) 西班牙收費高速公路 −0.21 至 −0.83；
+#   Odeck & Bråthen (2008, TR Part A 42(1)) 挪威 19 個收費計畫短期平均 −0.45、長期 −0.82。
+#   各族群取值為本研究依「有無替代運具」設定的假設（有替代者較敏感，貨運較不敏感），
+#   模組 05 的實證界定彈性幅度約 0–1.0，儀表板另提供 ×0.5／×1.5 敏感度
 elasticity:
   source: literature
   by_segment:
@@ -102,7 +187,7 @@ elasticity:
     long_distance: -0.30
     freight: -0.15
   transit_access_threshold: 0.5   # A_od ≥ 此值，視為「有替代運具」
-  # 尖峰減少旅次的去向（三者合計 = 1）
+  # 尖峰減少旅次的去向（三者合計 = 1；本研究假設，模組 07 以 shift_scale 做敏感度）
   response_split:
     shift_to_shoulder: 0.5
     mode_or_route_switch: 0.3
@@ -117,18 +202,66 @@ accessibility:
 
 # 減碳（模組 07）：依速度分級的排放係數 (g CO2 / veh-km)
 emissions:
-  source: "TODO: 採用環境部 TEDS 線源排放係數或 COPERT 曲線，於此註明版本"
+  # 小客車：Barth & Boriboonsomsin (2008), Real-World CO2 Impacts of Traffic Congestion,
+  #   Transportation Research Record 2058, pp.163–171，Table 1「Real-World」曲線
+  #   ln(g/mile) = 7.6135 − 0.13857·mph + 0.0039151·mph² − 4.9451e-5·mph³ + 2.3863e-7·mph⁴，換算為 g/km
+  #   該曲線為美國南加州 2008 年車隊，車重與排氣量高於臺灣現行車隊，絕對值可能偏高；
+  #   本研究主要比較情境間的「差異」，曲線形狀（壅塞與高速都增加排放）比絕對水準重要
+  # 大型車、聯結車：假設值（無本土速度曲線），僅供相對比較
+  source: "Barth & Boriboonsomsin (2008) TRR 2058；大型車／聯結車為假設值"
+  source_url: "https://escholarship.org/uc/item/07n946vd"
+  co2_per_liter_gasoline_kg: 2.263   # 汽油燃燒 CO2 排放係數（環境部溫室氣體排放係數管理表 6.0.4 版常用值），換算油耗用
   speed_bins_kmh: [20, 40, 60, 80, 100, 120]
   ef_g_per_km:
-    small:   [260, 200, 170, 160, 165, 180]   # 暫定佔位值，須替換為正式係數
+    small:   [377, 231, 203, 202, 208, 232]
     large:   [1100, 850, 720, 680, 700, 750]
     trailer: [1500, 1150, 980, 920, 950, 1000]
+
+# 規則分群（模組 02 的車流組成、模組 03a）：重型貨運優先，其餘依旅次長度
+segments:
+  short_km: 20
+  medium_km: 50
+  freight_vehicle_types: [42, 5]
+
+# 速度–流量模型（模組 02）
+speed_flow:
+  agg_minutes: 15              # 以 15 分鐘彙總後擬合，降低 5 分鐘資料的雜訊
+  capacity_quantile: 0.95      # c = 觀測流量（PCU/小時）的分位數
+  free_flow_max_vc: 0.4        # 自由流車速：平日離峰且 v/c 低於此值時段的車速中位數
+  exclude_before_hour: 6       # 排除夜間（施工封閉多、低流量低車速，非容量造成）
+  exclude_events: true         # 排除有事故或施工的時段
+  bin_width_vc: 0.05           # 依 v/c 分組，以組內 t/t0 中位數擬合（描述「典型」關係）
+  min_bin_n: 10
+
+# 點排隊模型（模組 02 建立、模組 07 使用；突破限制 L4：以排隊取代瓶頸路段的 BPR）
+# 依 Newell 累積曲線：排隊車輛 Q(t) = 疏解流率 D(t) × 每車延滯 w(t)，到達率 λ = D + ΔQ/Δt。
+# 每車延滯 = 排隊路段各段的「實際旅行時間 − 自由流旅行時間」之和（以 M05A 路段車速計算）。
+queue_model:
+  enabled: true
+  bottlenecks:
+    - name: 新竹交流道北上匯入瓶頸
+      head_gantry: 01F0956N          # 疏解點的門架（流量以此門架 M03A 計，模擬器的需求比例也取此門架）
+      # 排隊所在路段：門架 → 下一個下游門架（M05A 路段車速）與路段長度（公里）
+      sections:
+        - {gantry_id: 01F0979N, length_km: 2.3}    # 97.9K → 95.6K
+        - {gantry_id: 01F0956N, length_km: 2.8}    # 95.6K → 92.8K（含新竹交流道 93K 匯入處）
+      validation_od: [01F0979N, 01F0928N]          # 以 M06A 單車在這兩門架間的旅行時間驗證延滯
+  free_speed_quantile: 0.85      # 自由流車速：平日 06–21 時路段車速的此分位數
+  min_delay_sec: 20              # 每車延滯低於此值視為無排隊（避免自由流的車速雜訊被當成排隊）
+  validation_hours: [6, 21]
 
 # 分群（模組 03）
 clustering:
   k_range: [3, 8]
   silhouette_sample: 20000
+  fit_sample: 200000           # K-Prototypes 擬合的抽樣筆數（全部旅次再指派到最近原型）
+  n_init: 5
+  silhouette_tol: 0.01         # Silhouette 與最高值相差在此範圍內的 k 視為相同，再依成本肘部選擇
+  k_override: null             # 若要人工指定 k（例如為了可解釋性），填入整數
+  bottleneck_min_slow_share: 0.1   # 廊道門架平日尖峰壅塞占比 ≥ 此值才算「瓶頸」（尖峰瓶頸車公里）
   od_min_trips: 300   # OD 對在研究期間平日的最少旅次數，才納入時間樣態分群
+  peak_index: 1.25    # OD 時間樣態命名：尖峰時段占比 ÷ 全體平均 ≥ 此值為單峰型
+  bimodal_index: 1.15 # 早、晚尖峰指數皆 ≥ 此值為早晚雙峰（通勤型）
   random_state: 42
 
 # 預測（模組 04）

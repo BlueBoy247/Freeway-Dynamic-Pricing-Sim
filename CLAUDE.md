@@ -35,3 +35,22 @@
 - `data/raw/weather/<站號>_<起>_<迄>.parquet`：CODiS 逐時觀測（`station_id, obs_hour_end, precip_mm, precip_trace, precip_raw, temperature_c, relative_humidity, wind_speed_ms, visibility_km`）。`obs_hour_end` 為該小時的結束時刻（例如 01:00 代表 00:00–01:00）；`precip_mm` 中雨跡記為 0，負值代碼記為缺值
 - `data/raw/manifest.json`：每個資料集每一天的下載狀態；`data/raw/fetch.log`：執行紀錄
 - 實測（2026-11-10）：M06A 每日約 20–70 秒、廊道旅次約 28 萬筆；事件每日約 10 秒
+
+## 5. 模組 01–07 與 app（已完成，2026-12-15）
+- 執行順序：`python src/01_etl_duckdb.py` → `02_bottleneck_diagnosis.py` → `03_od_clustering.py` → `04_flow_forecast.py` → `05_elasticity_did.py` → `06_accessibility.py` → `07_pricing_sim.py` → `streamlit run app.py`（皆在 `src/` 底下，用 `.venv` 的 Python 3.12）
+- 與 spec v2 的差異已寫在 `spec.md` 開頭的 v3 修訂說明
+- 共用：`src/common.py`（路徑、config、`segment_sql`、`import_module_file` 匯入數字開頭的模組）、`src/viz.py`（色票與 Plotly 樣板）、`src/figures.py`（所有圖表函式，模組與 app 共用）
+- 全期資料規模：corridor_trips 約 2,523 萬趟、trip_passes 約 8,000 萬筆；01 全跑約 6.5 分鐘（`--skip-trips` 只重建時空表約 10 秒）、03 約 4 分鐘、04 約 15 分鐘
+- `tests/test_pricing_sim.py`：現行政策參數下 `simulate()` 必須零變動
+- 本機 PyPI 官方 CDN 下載常中斷，安裝套件時可加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`
+
+## 6. RQ4 擴充樣本與參數出處（2026-12-16）
+- RQ4 擴充：`python src/00_fetch_data.py --did-extension`（只抓 M06A，183 天，約 1 小時）→ `python src/01_etl_duckdb.py --did-extension`（輸出 `did_od_bins.parquet`）→ `python src/05_elasticity_did.py`
+- 價格事件清單在 config `did.extra_events`，每筆附遠通電收公告網址；2018 年起所有連假與單一國定假日都取消 20km 優惠
+- 時間價值、油耗、排放係數的出處寫在 config 註解與 app「資料來源與參考文獻」頁；app 的連結皆已實際開啟確認
+- **M06A 資料特性**：夜間免費的連假日，M06A 會在 05:00 恢復收費時把行駛中的旅次切成兩段（04:56–04:59 結束、05:00–05:03 開始的旅次異常增加），模組 05 只用 05:30 以後出發的旅次
+
+## 7. 瓶頸點排隊模型（2026-12-16）
+- 參數在 config `queue_model`；`python src/02_bottleneck_diagnosis.py --queue-only` 約 10 秒重建 `queue_*` 產物，之後重跑 07 的情境（`run_scenarios`）
+- 模組 07 的 `use_queue_model` 只替換排隊路段門架（01F0979N、01F0956N）的旅行時間，其餘門架仍用 BPR；`tests/test_pricing_sim.py` 檢查現行政策下排隊完全重現
+- 結果對需求極敏感（排隊形成期間（平日 14–18 時）瓶頸到達量只比疏解率多約 1.6%），報告時以 BPR 為下限、排隊模型為上限並陳

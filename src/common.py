@@ -51,3 +51,68 @@ def setup_logging(name: str, log_file: Path | None = None) -> logging.Logger:
         force=True,
     )
     return logging.getLogger(name)
+
+
+def segment_sql(cfg: dict[str, Any], length: str = "trip_length", vtype: str = "vehicle_type") -> str:
+    """規則分群的 SQL 運算式：重型貨運優先，其餘依旅次長度分短程／中程／長途。"""
+    s = cfg["segments"]
+    freight = ", ".join(str(v) for v in s["freight_vehicle_types"])
+    return (f"CASE WHEN {vtype} IN ({freight}) THEN 'freight' "
+            f"WHEN {length} < {s['short_km']} THEN 'short' "
+            f"WHEN {length} <= {s['medium_km']} THEN 'medium' ELSE 'long' END")
+
+
+def sql_path(path: Path) -> str:
+    """轉成可放進 SQL 字串常值的路徑。"""
+    return path.as_posix().replace("'", "''")
+
+
+def import_module_file(filename: str, name: str | None = None) -> Any:
+    """匯入檔名以數字開頭的模組（例如 07_pricing_sim.py），供 app.py 與測試使用。"""
+    import importlib.util
+
+    name = name or "m_" + Path(filename).stem
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "src" / filename)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def did_events(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """回傳模組 05 使用的全部價格事件（研究期間的 holidays + did.extra_events），依開始日排序。
+
+    每筆含 start、end（date）、name、kind、rate_small、night_free、source。
+    研究期間內的連假一律視為 kind = holiday。
+    """
+    hol_rate = (cfg.get("holiday_rate_override") or {}).get("small", 0.9)
+    events = []
+    for h in cfg.get("holidays") or []:
+        if not h.get("suspend_free_km"):
+            continue
+        events.append({**h, "kind": "holiday", "rate_small": hol_rate,
+                       "name": f"{str(h['start'])[:4]} {h['name']}"})
+    events += list((cfg.get("did") or {}).get("extra_events") or [])
+    out = []
+    for e in events:
+        out.append({**e, "start": dt.date.fromisoformat(str(e["start"])),
+                    "end": dt.date.fromisoformat(str(e["end"]))})
+    return sorted(out, key=lambda e: e["start"])
+
+
+def did_extension_days(cfg: dict[str, Any]) -> list[dt.date]:
+    """回傳彈性擴充樣本要下載的日期：擴充期間內的所有週末、事件日，以及單日假期前後 3 週的同星期對照日。"""
+    ext = (cfg.get("did") or {}).get("extension") or {}
+    if not ext:
+        return []
+    start, end = dt.date.fromisoformat(ext["start"]), dt.date.fromisoformat(ext["end"])
+    days = {d for d in date_range(start, end) if d.isoweekday() >= 6}
+    for e in did_events(cfg):
+        if e["end"] < start or e["start"] > end:
+            continue
+        days.update(date_range(e["start"], e["end"]))
+        if e["kind"] == "single_day":
+            days.update(e["start"] + dt.timedelta(weeks=w) for w in (-3, -2, -1, 1, 2, 3))
+    return sorted(d for d in days if start <= d <= end)
