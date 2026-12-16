@@ -90,14 +90,14 @@ def composition_bar(comp: pd.DataFrame, period: str) -> go.Figure:
 
 
 def sankey(flows: pd.DataFrame, title: str) -> go.Figure:
-    """入口交流道 → 瓶頸門架 → 出口交流道（flows 欄位：source, target, value）。"""
+    """入口交流道 → 門架 → 出口交流道（flows 欄位：source, target, value；value 為每日平均旅次）。"""
     nodes = list(dict.fromkeys(list(flows.source) + list(flows.target)))
     idx = {n: i for i, n in enumerate(nodes)}
     fig = go.Figure(go.Sankey(
         node=dict(label=nodes, pad=14, thickness=14, color=SERIES[0], line=dict(width=0)),
         link=dict(source=[idx[s] for s in flows.source], target=[idx[t] for t in flows.target],
                   value=flows.value, color="rgba(37,125,224,0.25)",
-                  hovertemplate="%{source.label} → %{target.label}<br>%{value:,.0f} 趟<extra></extra>"),
+                  hovertemplate="%{source.label} → %{target.label}<br>每日平均 %{value:,.0f} 趟<extra></extra>"),
     ))
     fig.update_layout(title=title, height=560)
     return fig
